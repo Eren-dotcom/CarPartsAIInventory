@@ -1,0 +1,1322 @@
+                  quantity = quantity,
+                    unitPrice = price,
+                    matchedPartId = matched?.id
+                )
+            } else {
+                null
+            }
+        }.distinctBy { it.rawText }
+
+        val notes = buildList {
+            if (parsedLines.isEmpty()) add("Could not confidently identify item rows. Paste or scan clearer invoice text.")
+            if (invoiceNumber.isBlank()) add("Invoice number not confidently detected.")
+            if (date.isBlank()) add("Date not confidently detected.")
+            if (total == 0.0) add("Total not confidently detected.")
+        }
+
+        return ParsedInvoiceDraft(
+            supplier = supplier,
+            invoiceNumber = invoiceNumber,
+            date = date,
+            total = total,
+            rawText = rawText,
+            lines = parsedLines,
+            notes = notes
+        )
+    }
+
+    fun decodeVin(vin: String): String {
+        val clean = vin.trim().uppercase(Locale.getDefault())
+        if (clean.length != 17) return "VIN should be 17 characters"
+        val make = when {
+            clean.startsWith("MA3") -> "Maruti Suzuki"
+            clean.startsWith("MBJ") -> "Toyota"
+            clean.startsWith("MAL") -> "Hyundai"
+            clean.startsWith("ME4") -> "Honda Motorcycle"
+            else -> "Unknown make"
+        }
+        val yearCode = clean[9]
+        val year = mapOf(
+            'K' to "2019", 'L' to "2020", 'M' to "2021", 'N' to "2022", 'P' to "2023", 'R' to "2024", 'S' to "2025", 'T' to "2026"
+        )[yearCode] ?: "Unknown year"
+        return "$make • model family decoded from VIN • likely year $year"
+    }
+
+    fun compareSupplierOffers(offers: List<SupplierOffer>): List<InsightCard> {
+        return offers.groupBy { it.partNumber }.map { (partNumber, list) ->
+            val cheapest = list.minByOrNull { it.price }
+            val costliest = list.maxByOrNull { it.price }
+            val detail = if (cheapest != null && costliest != null) {
+                "Cheapest ${cheapest.supplier} at ₹${cheapest.price}; highest ${costliest.supplier} at ₹${costliest.price}"
+            } else {
+                "No offer data"
+            }
+            InsightCard(
+                title = "Supplier comparison for $partNumber",
+                detail = detail,
+                severity = "Info"
+            )
+        }
+    }
+
+    fun counterfeitWarnings(parts: List<Part>, offers: List<SupplierOffer>): List<InsightCard> {
+        val warnings = mutableListOf<InsightCard>()
+        detectDuplicates(parts).forEach { (left, right) ->
+            warnings += InsightCard(
+                title = "Duplicate code family",
+                detail = "${left.partNumber} and ${right.partNumber} look similar. Verify authenticity and packaging.",
+                severity = "Medium"
+            )
+        }
+        offers.groupBy { it.partNumber }.forEach { (code, group) ->
+            val min = group.minOfOrNull { it.price } ?: return@forEach
+            val max = group.maxOfOrNull { it.price } ?: return@forEach
+            if (min > 0 && max / min > 1.25) {
+                warnings += InsightCard(
+                    title = "Large supplier price spread",
+                    detail = "$code has >25% price difference across suppliers. Check source and counterfeit risk.",
+                    severity = "High"
+                )
+            }
+        }
+        return warnings
+    }
+
+    fun answerOfflinePrompt(
+        prompt: String,
+        parts: List<Part>,
+        vehicles: List<VehicleProfile>,
+        jobs: List<ServiceJob>
+    ): String {
+        val q = prompt.lowercase(Locale.getDefault())
+        return when {
+            "low stock" in q -> {
+                val low = parts.filter { it.stock <= it.reorderLevel }
+                if (low.isEmpty()) "No low stock items right now."
+                else "Low stock items: ${low.joinToString { "${it.name} (${it.stock})" }}"
+            }
+            "dead stock" in q || "slow" in q -> {
+                val dead = parts.filter { it.stock > it.reorderLevel * 3 && it.monthlyDemand <= 4 }
+                if (dead.isEmpty()) "No dead stock warning right now."
+                else "Dead stock watch: ${dead.joinToString { it.name }}"
+            }
+            "scan" in q || "barcode" in q || "qr" in q -> {
+                "You can scan QR or barcode in the Scanner tab. The app first checks local inventory, then optional remote product lookup, and shows supplier compare, duplicates, jobs, and stock actions."
+            }
+            "swift" in q || "brake" in q || "innova" in q || "filter" in q -> {
+                val matches = searchParts(parts, prompt).take(5)
+                if (matches.isEmpty()) "No direct match found. Try with brand, vehicle, or part code."
+                else matches.joinToString(separator = "\n") { "• ${it.name} | ${it.partNumber} | stock ${it.stock}" }
+            }
+            "vin" in q -> {
+                val vin = Regex("[A-HJ-NPR-Z0-9]{17}").find(prompt.uppercase(Locale.getDefault()))?.value
+                if (vin == null) "Paste a 17-character VIN to decode."
+                else decodeVin(vin)
+            }
+            "job" in q || "service" in q -> {
+                val draftJobs = jobs.filter { it.status.name != "Done" }
+                if (draftJobs.isEmpty()) "No open jobs right now."
+                else draftJobs.joinToString(separator = "\n") { job ->
+                    val vehicle = vehicles.firstOrNull { it.id == job.vehicleId }
+                    "• ${job.title} for ${vehicle?.nickname ?: "Unknown vehicle"} (${job.status})"
+                }
+            }
+            else -> {
+                "Offline AI summary:\n" +
+                    "• Inventory items: ${parts.size}\n" +
+                    "• Vehicles in garage: ${vehicles.size}\n" +
+                    "• Open jobs: ${jobs.count { it.status != com.arena.carpartsai.data.JobStatus.Done }}\n" +
+                    "Ask about low stock, dead stock, VIN, scans, brake pads, filters, or jobs."
+            }
+        }
+    }
+}
+
+private const val NETWORK_CONNECT_TIMEOUT_MS = 15_000
+private const val NETWORK_READ_TIMEOUT_MS = 20_000
+
+private fun HttpURLConnection.harden(timeoutConnect: Int = NETWORK_CONNECT_TIMEOUT_MS, timeoutRead: Int = NETWORK_READ_TIMEOUT_MS) {
+    connectTimeout = timeoutConnect
+    readTimeout = timeoutRead
+    useCaches = false
+    instanceFollowRedirects = true
+    setRequestProperty("Accept", "application/json")
+}
+
+object CloudAiGateway {
+    suspend fun ask(settings: AppSettings, prompt: String): String = withContext(Dispatchers.IO) {
+        if (settings.apiKey.isBlank()) return@withContext "Cloud API key missing. Add it in Settings."
+        return@withContext when (settings.cloudProvider) {
+            CloudProvider.Gemini -> askGemini(settings.apiKey, settings.cloudModel, prompt)
+            CloudProvider.OpenRouter -> askOpenRouter(settings.apiKey, settings.cloudModel, prompt)
+        }
+    }
+
+    private fun askGemini(apiKey: String, model: String, prompt: String): String {
+        val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey")
+        val connection = (url.openConnection() as HttpsURLConnection).apply {
+            requestMethod = "POST"
+            doOutput = true
+            harden()
+            setRequestProperty("Content-Type", "application/json")
+        }
+        val body = JSONObject().apply {
+            put("contents", JSONArray().put(
+                JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt)))
+            ))
+        }
+        connection.outputStream.use { it.write(body.toString().toByteArray()) }
+        val response = readResponse(connection)
+        return try {
+            val json = JSONObject(response)
+            json.optJSONArray("candidates")
+                ?.optJSONObject(0)
+                ?.optJSONObject("content")
+                ?.optJSONArray("parts")
+                ?.optJSONObject(0)
+                ?.optString("text")
+                .orEmpty()
+                .ifBlank { response }
+        } catch (_: Exception) {
+            response
+        }
+    }
+
+    private fun askOpenRouter(apiKey: String, model: String, prompt: String): String {
+        val url = URL("https://openrouter.ai/api/v1/chat/completions")
+        val connection = (url.openConnection() as HttpsURLConnection).apply {
+            requestMethod = "POST"
+            doOutput = true
+            harden()
+            setRequestProperty("Content-Type", "application/json")
+            setRequestProperty("Authorization", "Bearer $apiKey")
+        }
+        val body = JSONObject().apply {
+            put("model", model)
+            put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", prompt)))
+        }
+        connection.outputStream.use { it.write(body.toString().toByteArray()) }
+        val response = readResponse(connection)
+        return try {
+            val json = JSONObject(response)
+            json.optJSONArray("choices")
+                ?.optJSONObject(0)
+                ?.optJSONObject("message")
+                ?.optString("content")
+                .orEmpty()
+                .ifBlank { response }
+        } catch (_: Exception) {
+            response
+        }
+    }
+
+    private fun readResponse(connection: HttpURLConnection): String {
+        return try {
+            val stream = if (connection.responseCode in 200..299) connection.inputStream else connection.errorStream
+            stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+        } finally {
+            connection.disconnect()
+        }
+    }
+}
+
+object ProductLookupGateway {
+    suspend fun lookup(settings: AppSettings, code: String, format: String): ProductLookupResult = withContext(Dispatchers.IO) {
+        if (settings.productLookupUrl.isBlank()) {
+            return@withContext ProductLookupResult(
+                code = code,
+                format = format,
+                rawValue = code,
+                sourceNote = "No remote product lookup URL configured in Settings"
+            )
+        }
+
+        val encodedCode = URLEncoder.encode(code, "UTF-8")
+        val endpoint = if (settings.productLookupUrl.contains("?")) {
+            "${settings.productLookupUrl}&code=$encodedCode"
+        } else {
+            "${settings.productLookupUrl}?code=$encodedCode"
+        }
+
+        val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            harden()
+            if (settings.productLookupApiKey.isNotBlank()) {
+                setRequestProperty("Authorization", "Bearer ${settings.productLookupApiKey}")
+                setRequestProperty("X-API-Key", settings.productLookupApiKey)
+            }
+        }
+        val response = readResponse(connection)
+        parseLookupResponse(code, format, response)
+    }
+
+    private fun parseLookupResponse(code: String, format: String, response: String): ProductLookupResult {
+        return try {
+            val root = response.trim()
+            val json = when {
+                root.startsWith("[") -> JSONArray(root).optJSONObject(0) ?: JSONObject()
+                else -> JSONObject(root)
+            }
+            val data = json.optJSONObject("data") ?: json.optJSONObject("product") ?: json
+            ProductLookupResult(
+                code = code,
+                format = format,
+                rawValue = code,
+                payloadType = "remote",
+                sourceNote = "Fetched from remote lookup endpoint",
+                remoteName = firstString(data, "name", "productName", "title"),
+                remoteBrand = firstString(data, "brand", "manufacturer"),
+                remotePartNumber = firstString(data, "partNumber", "sku", "code"),
+                remotePrice = firstString(data, "price", "mrp", "salePrice").toDoubleOrNull(),
+                remoteStock = firstString(data, "stock", "qty", "quantity").toIntOrNull(),
+                remoteSupplier = firstString(data, "supplier", "vendor", "distributor"),
+                remoteDescription = firstString(data, "description", "details", "summary"),
+                remoteUrl = firstString(data, "url", "productUrl", "link"),
+                parsedFields = buildMap {
+                    put("name", firstString(data, "name", "productName", "title"))
+                    put("brand", firstString(data, "brand", "manufacturer"))
+                    put("partNumber", firstString(data, "partNumber", "sku", "code"))
+                    put("price", firstString(data, "price", "mrp", "salePrice"))
+                    put("stock", firstString(data, "stock", "qty", "quantity"))
+                    put("supplier", firstString(data, "supplier", "vendor", "distributor"))
+                    put("description", firstString(data, "description", "details", "summary"))
+                    put("url", firstString(data, "url", "productUrl", "link"))
+                    put("imageUrl", firstString(data, "imageUrl", "image", "thumbnail"))
+                }.filterValues { it.isNotBlank() }
+            )
+        } catch (_: Exception) {
+            ProductLookupResult(
+                code = code,
+                format = format,
+                rawValue = code,
+                payloadType = "remote",
+                sourceNote = response.take(220)
+            )
+        }
+    }
+
+    private fun firstString(json: JSONObject, vararg keys: String): String {
+        keys.forEach { key ->
+            val value = json.optString(key)
+            if (value.isNotBlank()) return value
+        }
+        return ""
+    }
+
+    private fun readResponse(connection: HttpURLConnection): String {
+        return try {
+            val stream = if (connection.responseCode in 200..299) connection.inputStream else connection.errorStream
+            stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+        } finally {
+            connection.disconnect()
+        }
+    }
+}
+EOF
+
+mkdir -p 'app/src/main/java/com/arena/carpartsai/ai'
+cat > 'app/src/main/java/com/arena/carpartsai/ai/BarcodeEngine.kt' <<'EOF'
+package com.arena.carpartsai.ai
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.net.Uri
+import com.google.mlkit.vision.barcode.Barcode
+import com.google.mlkit.vision.barcode.BarcodeScanning
+import com.google.mlkit.vision.common.InputImage
+
+object BarcodeEngine {
+    fun scanBitmap(
+        bitmap: Bitmap,
+        onSuccess: (rawValue: String, format: String) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        val image = InputImage.fromBitmap(bitmap, 0)
+        processImage(image, onSuccess, onError)
+    }
+
+    fun scanUri(
+        context: Context,
+        uri: Uri,
+        onSuccess: (rawValue: String, format: String) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        try {
+            val image = InputImage.fromFilePath(context, uri)
+            processImage(image, onSuccess, onError)
+        } catch (exception: Exception) {
+            onError(exception.message ?: "Could not read barcode image")
+        }
+    }
+
+    private fun processImage(
+        image: InputImage,
+        onSuccess: (rawValue: String, format: String) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        val scanner = BarcodeScanning.getClient()
+        scanner.process(image)
+            .addOnSuccessListener { barcodes ->
+                val barcode = barcodes.firstOrNull { !it.rawValue.isNullOrBlank() }
+                if (barcode?.rawValue.isNullOrBlank()) {
+                    onError("No QR or barcode detected")
+                } else {
+                    onSuccess(barcode!!.rawValue!!, barcodeFormatName(barcode))
+                }
+                scanner.close()
+            }
+            .addOnFailureListener {
+                onError(it.message ?: "Barcode scan failed")
+                scanner.close()
+            }
+    }
+
+    private fun barcodeFormatName(barcode: Barcode): String {
+        return when (barcode.format) {
+            Barcode.FORMAT_QR_CODE -> "QR Code"
+            Barcode.FORMAT_AZTEC -> "Aztec"
+            Barcode.FORMAT_CODE_128 -> "Code 128"
+            Barcode.FORMAT_CODE_39 -> "Code 39"
+            Barcode.FORMAT_CODE_93 -> "Code 93"
+            Barcode.FORMAT_CODABAR -> "Codabar"
+            Barcode.FORMAT_DATA_MATRIX -> "Data Matrix"
+            Barcode.FORMAT_EAN_13 -> "EAN-13"
+            Barcode.FORMAT_EAN_8 -> "EAN-8"
+            Barcode.FORMAT_ITF -> "ITF"
+            Barcode.FORMAT_PDF417 -> "PDF417"
+            Barcode.FORMAT_UPC_A -> "UPC-A"
+            Barcode.FORMAT_UPC_E -> "UPC-E"
+            else -> "Unknown"
+        }
+    }
+}
+EOF
+
+mkdir -p 'app/src/main/java/com/arena/carpartsai/ai'
+cat > 'app/src/main/java/com/arena/carpartsai/ai/OcrEngine.kt' <<'EOF'
+package com.arena.carpartsai.ai
+
+import android.content.Context
+import android.net.Uri
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+
+object OcrEngine {
+    fun recognizeText(
+        context: Context,
+        uri: Uri,
+        onSuccess: (String) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        try {
+            val image = InputImage.fromFilePath(context, uri)
+            val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+            recognizer.process(image)
+                .addOnSuccessListener {
+                    onSuccess(it.text)
+                    recognizer.close()
+                }
+                .addOnFailureListener {
+                    onError(it.message ?: "OCR failed")
+                    recognizer.close()
+                }
+        } catch (exception: Exception) {
+            onError(exception.message ?: "Could not open image")
+        }
+    }
+}
+EOF
+
+mkdir -p 'app/src/main/java/com/arena/carpartsai/catalog'
+cat > 'app/src/main/java/com/arena/carpartsai/catalog/CatalogDao.kt' <<'EOF'
+package com.arena.carpartsai.catalog
+
+import androidx.paging.PagingSource
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+
+@Dao
+interface CatalogDao {
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertBrand(entity: CatalogBrandEntity): Long
+
+    @Query("SELECT * FROM catalog_brands WHERE brandCode = :brandCode LIMIT 1")
+    suspend fun findBrandByCode(brandCode: String): CatalogBrandEntity?
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertVehicle(entity: CatalogVehicleEntity): Long
+
+    @Query("SELECT * FROM catalog_vehicles WHERE vehicleKey = :vehicleKey LIMIT 1")
+    suspend fun findVehicleByKey(vehicleKey: String): CatalogVehicleEntity?
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertPart(entity: CatalogPartEntity): Long
+
+    @Query("SELECT * FROM catalog_parts WHERE partNumber = :partNumber LIMIT 1")
+    suspend fun findPartByNumber(partNumber: String): CatalogPartEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPartFts(entity: CatalogPartFtsEntity)
+
+    @Query("SELECT * FROM catalog_parts_fts WHERE rowid = :rowId LIMIT 1")
+    suspend fun findPartFts(rowId: Long): CatalogPartFtsEntity?
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertFitment(entity: CatalogFitmentEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSyncEvent(entity: CatalogSyncEventEntity)
+
+    @Query("SELECT COUNT(*) FROM catalog_brands")
+    suspend fun countBrands(): Int
+
+    @Query("SELECT COUNT(*) FROM catalog_vehicles")
+    suspend fun countVehicles(): Int
+
+    @Query("SELECT COUNT(*) FROM catalog_parts")
+    suspend fun countParts(): Int
+
+    @Query("SELECT COUNT(*) FROM catalog_fitments")
+    suspend fun countFitments(): Int
+
+    @Query("SELECT * FROM catalog_sync_events ORDER BY createdAt DESC LIMIT :limit")
+    suspend fun recentSyncEvents(limit: Int): List<CatalogSyncEventEntity>
+
+    @Query("SELECT * FROM catalog_parts ORDER BY updatedAt DESC LIMIT :limit")
+    suspend fun recentParts(limit: Int): List<CatalogPartEntity>
+
+    @Query("SELECT DISTINCT make FROM catalog_vehicles ORDER BY make")
+    suspend fun distinctMakes(): List<String>
+
+    @Query("SELECT DISTINCT model FROM catalog_vehicles WHERE (:make = '' OR make = :make) ORDER BY model")
+    suspend fun distinctModels(make: String): List<String>
+
+    @Query("SELECT DISTINCT fuelType FROM catalog_vehicles ORDER BY fuelType")
+    suspend fun distinctFuelTypes(): List<String>
+
+    @Query("SELECT DISTINCT category FROM catalog_parts ORDER BY category")
+    suspend fun distinctCategories(): List<String>
+
+    @Query(
+        """
+        SELECT 
+            p.id AS partId,
+            p.partNumber,
+            p.partName,
+            p.brandName,
+            p.category,
+            p.oemOrAftermarket,
+            p.supplier,
+            p.mrp,
+            p.stock,
+            p.imageUrl,
+            v.make,
+            v.model,
+            v.variant,
+            v.yearStart,
+            v.yearEnd,
+            v.fuelType,
+            v.bodyType,
+            v.transmission,
+            COALESCE(f.notes, p.fitmentNotes) AS fitmentNotes,
+            p.alternatePartNumbers
+        FROM catalog_parts p
+        JOIN catalog_fitments f ON f.partId = p.id
+        JOIN catalog_vehicles v ON v.id = f.vehicleId
+        WHERE (:make = '' OR v.make = :make)
+          AND (:model = '' OR v.model = :model)
+          AND (:fuelType = '' OR v.fuelType = :fuelType)
+          AND (:category = '' OR p.category = :category)
+        ORDER BY v.make, v.model, p.partName
+        """
+    )
+    fun browseCatalogPaging(
+        make: String,
+        model: String,
+        fuelType: String,
+        category: String
+    ): PagingSource<Int, CatalogSearchResult>
+
+    @Query(
+        """
+        SELECT 
+            p.id AS partId,
+            p.partNumber,
+            p.partName,
+            p.brandName,
+            p.category,
+            p.oemOrAftermarket,
+            p.supplier,
+            p.mrp,
+            p.stock,
+            p.imageUrl,
+            v.make,
+            v.model,
+            v.variant,
+            v.yearStart,
+            v.yearEnd,
+            v.fuelType,
+            v.bodyType,
+            v.transmission,
+            COALESCE(f.notes, p.fitmentNotes) AS fitmentNotes,
+            p.alternatePartNumbers
+        FROM catalog_parts_fts
+        JOIN catalog_parts p ON p.id = catalog_parts_fts.rowid
+        JOIN catalog_fitments f ON f.partId = p.id
+        JOIN catalog_vehicles v ON v.id = f.vehicleId
+        WHERE catalog_parts_fts MATCH :ftsQuery
+          AND (:make = '' OR v.make = :make)
+          AND (:model = '' OR v.model = :model)
+          AND (:fuelType = '' OR v.fuelType = :fuelType)
+          AND (:category = '' OR p.category = :category)
+        ORDER BY p.partName
+        """
+    )
+    fun searchCatalogPaging(
+        ftsQuery: String,
+        make: String,
+        model: String,
+        fuelType: String,
+        category: String
+    ): PagingSource<Int, CatalogSearchResult>
+
+    @Query("DELETE FROM catalog_fitments")
+    suspend fun clearFitments()
+
+    @Query("DELETE FROM catalog_parts_fts")
+    suspend fun clearPartFts()
+
+    @Query("DELETE FROM catalog_parts")
+    suspend fun clearParts()
+
+    @Query("DELETE FROM catalog_vehicles")
+    suspend fun clearVehicles()
+
+    @Query("DELETE FROM catalog_brands")
+    suspend fun clearBrands()
+}
+EOF
+
+mkdir -p 'app/src/main/java/com/arena/carpartsai/catalog'
+cat > 'app/src/main/java/com/arena/carpartsai/catalog/CatalogDatabase.kt' <<'EOF'
+package com.arena.carpartsai.catalog
+
+import android.content.Context
+import androidx.room.Database
+import androidx.room.Room
+import androidx.room.RoomDatabase
+
+@Database(
+    entities = [
+        CatalogBrandEntity::class,
+        CatalogVehicleEntity::class,
+        CatalogPartEntity::class,
+        CatalogPartFtsEntity::class,
+        CatalogFitmentEntity::class,
+        CatalogSyncEventEntity::class
+    ],
+    version = 2,
+    exportSchema = false
+)
+abstract class CatalogDatabase : RoomDatabase() {
+    abstract fun catalogDao(): CatalogDao
+
+    companion object {
+        @Volatile
+        private var INSTANCE: CatalogDatabase? = null
+
+        fun getInstance(context: Context): CatalogDatabase {
+            return INSTANCE ?: synchronized(this) {
+                INSTANCE ?: Room.databaseBuilder(
+                    context.applicationContext,
+                    CatalogDatabase::class.java,
+                    "car_parts_catalog.db"
+                ).fallbackToDestructiveMigration().build().also { INSTANCE = it }
+            }
+        }
+    }
+}
+EOF
+
+mkdir -p 'app/src/main/java/com/arena/carpartsai/catalog'
+cat > 'app/src/main/java/com/arena/carpartsai/catalog/CatalogModels.kt' <<'EOF'
+package com.arena.carpartsai.catalog
+
+import androidx.room.ColumnInfo
+import androidx.room.Entity
+import androidx.room.ForeignKey
+import androidx.room.Fts4
+import androidx.room.Index
+import androidx.room.PrimaryKey
+
+@Entity(
+    tableName = "catalog_brands",
+    indices = [Index(value = ["brandCode"], unique = true)]
+)
+data class CatalogBrandEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val brandCode: String,
+    val name: String,
+    val country: String = "India",
+    val segment: String = "Passenger Car",
+    val active: Boolean = true,
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "catalog_vehicles",
+    foreignKeys = [
+        ForeignKey(
+            entity = CatalogBrandEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["brandId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [
+        Index(value = ["brandId"]),
+        Index(value = ["vehicleKey"], unique = true),
+        Index(value = ["make", "model", "variant"])
+    ]
+)
+data class CatalogVehicleEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val brandId: Long,
+    val vehicleKey: String,
+    val make: String,
+    val model: String,
+    val variant: String,
+    val yearStart: Int,
+    val yearEnd: Int,
+    val fuelType: String,
+    val engineCode: String,
+    val bodyType: String,
+    val transmission: String,
+    val market: String = "India",
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "catalog_parts",
+    indices = [
+        Index(value = ["partNumber"], unique = true),
+        Index(value = ["normalizedPartNumber"]),
+        Index(value = ["category"]),
+        Index(value = ["brandName"])
+    ]
+)
+data class CatalogPartEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val partNumber: String,
+    val normalizedPartNumber: String,
+    val partName: String,
+    val brandName: String,
+    val category: String,
+    val oemOrAftermarket: String,
+    val supplier: String,
+    val mrp: Double,
+    val stock: Int,
+    val warrantyMonths: Int,
+    val fitmentNotes: String,
+    val alternatePartNumbers: String,
+    val hsnCode: String,
+    val gstRate: Double,
+    val imageUrl: String,
+    val syncSource: String,
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Fts4(tableName = "catalog_parts_fts")
+data class CatalogPartFtsEntity(
+    @PrimaryKey
+    @ColumnInfo(name = "rowid")
+    val rowId: Long,
+    val partNumber: String,
+    val partName: String,
+    val brandName: String,
+    val category: String,
+    val supplier: String,
+    val vehicleText: String,
+    val alternatePartNumbers: String,
+    val fitmentNotes: String
+)
+
+@Entity(
+    tableName = "catalog_fitments",
+    primaryKeys = ["partId", "vehicleId"],
+    foreignKeys = [
+        ForeignKey(
+            entity = CatalogPartEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["partId"],
+            onDelete = ForeignKey.CASCADE
+        ),
+        ForeignKey(
+            entity = CatalogVehicleEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["vehicleId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index(value = ["vehicleId"]), Index(value = ["partId"])]
+)
+data class CatalogFitmentEntity(
+    val partId: Long,
+    val vehicleId: Long,
+    val fitmentType: String = "Direct",
+    val confidence: Int = 100,
+    val notes: String = ""
+)
+
+@Entity(tableName = "catalog_sync_events")
+data class CatalogSyncEventEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val source: String,
+    val status: String,
+    val importedBrands: Int,
+    val importedVehicles: Int,
+    val importedParts: Int,
+    val importedFitments: Int,
+    val note: String,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+data class CatalogImportRow(
+    val brand: String,
+    val model: String,
+    val variant: String,
+    val yearStart: Int,
+    val yearEnd: Int,
+    val fuelType: String,
+    val engineCode: String,
+    val bodyType: String,
+    val transmission: String,
+    val partNumber: String,
+    val partName: String,
+    val category: String,
+    val oemOrAftermarket: String,
+    val supplier: String,
+    val mrp: Double,
+    val stock: Int,
+    val warrantyMonths: Int,
+    val fitmentNotes: String,
+    val alternatePartNumbers: String,
+    val hsnCode: String,
+    val gstRate: Double,
+    val imageUrl: String,
+    val syncSource: String
+)
+
+data class CatalogStats(
+    val brandCount: Int = 0,
+    val vehicleCount: Int = 0,
+    val partCount: Int = 0,
+    val fitmentCount: Int = 0
+)
+
+data class CatalogImportResult(
+    val success: Boolean,
+    val source: String,
+    val importedBrands: Int,
+    val importedVehicles: Int,
+    val importedParts: Int,
+    val importedFitments: Int,
+    val message: String
+)
+
+data class CatalogSearchResult(
+    @ColumnInfo(name = "partId") val partId: Long,
+    val partNumber: String,
+    val partName: String,
+    val brandName: String,
+    val category: String,
+    val oemOrAftermarket: String,
+    val supplier: String,
+    val mrp: Double,
+    val stock: Int,
+    val imageUrl: String,
+    val make: String,
+    val model: String,
+    val variant: String,
+    val yearStart: Int,
+    val yearEnd: Int,
+    val fuelType: String,
+    val bodyType: String,
+    val transmission: String,
+    val fitmentNotes: String,
+    val alternatePartNumbers: String
+)
+
+data class CatalogFilterOptions(
+    val makes: List<String> = emptyList(),
+    val models: List<String> = emptyList(),
+    val fuelTypes: List<String> = emptyList(),
+    val categories: List<String> = emptyList()
+)
+EOF
+
+mkdir -p 'app/src/main/java/com/arena/carpartsai/catalog'
+cat > 'app/src/main/java/com/arena/carpartsai/catalog/CatalogRepository.kt' <<'EOF'
+package com.arena.carpartsai.catalog
+
+import android.content.Context
+import android.net.Uri
+import androidx.paging.Pager
+import androidx.paging.PagingConfig
+import androidx.paging.PagingData
+import androidx.room.withTransaction
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+
+class CatalogRepository(context: Context) {
+    private val database = CatalogDatabase.getInstance(context)
+    private val dao = database.catalogDao()
+
+    suspend fun getStats(): CatalogStats = withContext(Dispatchers.IO) {
+        CatalogStats(
+            brandCount = dao.countBrands(),
+            vehicleCount = dao.countVehicles(),
+            partCount = dao.countParts(),
+            fitmentCount = dao.countFitments()
+        )
+    }
+
+    suspend fun getFilterOptions(selectedMake: String = ""): CatalogFilterOptions = withContext(Dispatchers.IO) {
+        CatalogFilterOptions(
+            makes = dao.distinctMakes(),
+            models = dao.distinctModels(selectedMake),
+            fuelTypes = dao.distinctFuelTypes(),
+            categories = dao.distinctCategories()
+        )
+    }
+
+    fun searchPager(
+        query: String,
+        make: String,
+        model: String,
+        fuelType: String,
+        category: String
+    ): Flow<PagingData<CatalogSearchResult>> {
+        val cleanedMake = make.trim()
+        val cleanedModel = model.trim()
+        val cleanedFuel = fuelType.trim()
+        val cleanedCategory = category.trim()
+        val normalizedQuery = query.trim()
+
+        return Pager(
+            config = PagingConfig(pageSize = 25, prefetchDistance = 8, enablePlaceholders = false),
+            pagingSourceFactory = {
+                if (normalizedQuery.isBlank()) {
+                    dao.browseCatalogPaging(cleanedMake, cleanedModel, cleanedFuel, cleanedCategory)
+                } else {
+                    dao.searchCatalogPaging(toFtsQuery(normalizedQuery), cleanedMake, cleanedModel, cleanedFuel, cleanedCategory)
+                }
+            }
+        ).flow
+    }
+
+    suspend fun recentEvents(limit: Int = 6): List<CatalogSyncEventEntity> = withContext(Dispatchers.IO) {
+        dao.recentSyncEvents(limit)
+    }
+
+    suspend fun recentParts(limit: Int = 10): List<CatalogPartEntity> = withContext(Dispatchers.IO) {
+        dao.recentParts(limit)
+    }
+
+    suspend fun seedIndianCatalog(): CatalogImportResult = withContext(Dispatchers.IO) {
+        importRows(
+            rows = CatalogSeedBuilder.buildSampleRows(),
+            source = "Seed Indian catalog"
+        )
+    }
+
+    suspend fun importFromUri(context: Context, uri: Uri): CatalogImportResult = withContext(Dispatchers.IO) {
+        val raw = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+            ?.replace("\uFEFF", "")
+            ?.trim()
+            ?: return@withContext CatalogImportResult(
+                success = false,
+                source = "File import",
+                importedBrands = 0,
+                importedVehicles = 0,
+                importedParts = 0,
+                importedFitments = 0,
+                message = "Could not read selected file"
+            )
+
+        importFromRaw(raw, "File import")
+    }
+
+    suspend fun syncFromEndpoint(url: String, apiKey: String): CatalogImportResult = withContext(Dispatchers.IO) {
+        if (url.isBlank()) {
+            return@withContext CatalogImportResult(
+                success = false,
+                source = "Catalog sync",
+                importedBrands = 0,
+                importedVehicles = 0,
+                importedParts = 0,
+                importedFitments = 0,
+                message = "Catalog sync URL is empty"
+            )
+        }
+
+        return@withContext try {
+            val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 20_000
+                readTimeout = 20_000
+                useCaches = false
+                instanceFollowRedirects = true
+                setRequestProperty("Accept", "application/json")
+                if (apiKey.isNotBlank()) {
+                    setRequestProperty("Authorization", "Bearer $apiKey")
+                    setRequestProperty("X-API-Key", apiKey)
+                }
+            }
+            val raw = try {
+                val stream = if (connection.responseCode in 200..299) connection.inputStream else connection.errorStream
+                stream?.bufferedReader()?.use { it.readText() }.orEmpty().trim()
+            } finally {
+                connection.disconnect()
+            }
+            if (connection.responseCode !in 200..299) {
+                val failed = CatalogImportResult(
+                    success = false,
+                    source = "Catalog sync",
+                    importedBrands = 0,
+                    importedVehicles = 0,
+                    importedParts = 0,
+                    importedFitments = 0,
+                    message = raw.take(220).ifBlank { "Catalog sync failed with HTTP ${connection.responseCode}" }
+                )
+                logEvent(failed)
+                failed
+            } else {
+                importFromRaw(raw, "Catalog sync")
+            }
+        } catch (exception: Exception) {
+            val failed = CatalogImportResult(
+                success = false,
+                source = "Catalog sync",
+                importedBrands = 0,
+                importedVehicles = 0,
+                importedParts = 0,
+                importedFitments = 0,
+                message = exception.message ?: "Catalog sync failed"
+            )
+            logEvent(failed)
+            failed
+        }
+    }
+
+    suspend fun clearCatalog(): CatalogImportResult = withContext(Dispatchers.IO) {
+        database.withTransaction {
+            dao.clearFitments()
+            dao.clearPartFts()
+            dao.clearParts()
+            dao.clearVehicles()
+            dao.clearBrands()
+        }
+        val result = CatalogImportResult(
+            success = true,
+            source = "Clear catalog",
+            importedBrands = 0,
+            importedVehicles = 0,
+            importedParts = 0,
+            importedFitments = 0,
+            message = "Catalog tables cleared"
+        )
+        logEvent(result)
+        result
+    }
+
+    private suspend fun importFromRaw(raw: String, source: String): CatalogImportResult {
+        val rows = when {
+            raw.startsWith("[") -> parseJsonArray(raw)
+            raw.startsWith("{") -> parseJsonObject(raw)
+            else -> parseCsv(raw)
+        }
+
+        if (rows.isEmpty()) {
+            val failed = CatalogImportResult(
+                success = false,
+                source = source,
+                importedBrands = 0,
+                importedVehicles = 0,
+                importedParts = 0,
+                importedFitments = 0,
+                message = "No valid catalog rows found in source"
+            )
+            logEvent(failed)
+            return failed
+        }
+        return importRows(rows, source)
+    }
+
+    private suspend fun importRows(rows: List<CatalogImportRow>, source: String): CatalogImportResult {
+        var newBrands = 0
+        var newVehicles = 0
+        var newParts = 0
+        var newFitments = 0
+
+        database.withTransaction {
+            val brandCache = mutableMapOf<String, Long>()
+            val vehicleCache = mutableMapOf<String, Long>()
+            val partCache = mutableMapOf<String, Long>()
+
+            rows.forEach { row ->
+                val brandCode = normalizeCode(row.brand)
+                val brandId = brandCache[brandCode] ?: run {
+                    val inserted = dao.insertBrand(
+                        CatalogBrandEntity(
+                            brandCode = brandCode,
+                            name = row.brand.trim().ifBlank { "Unknown" }
+                        )
+                    )
+                    val resolved = if (inserted > 0) {
+                        newBrands += 1
+                        inserted
+                    } else {
+                        dao.findBrandByCode(brandCode)?.id ?: 0L
+                    }
+                    brandCache[brandCode] = resolved
+                    resolved
+                }
+
+                val vehicleKey = listOf(
+                    brandCode,
+                    normalizeCode(row.model),
+                    normalizeCode(row.variant),
+                    row.yearStart,
+                    row.yearEnd,
+                    normalizeCode(row.engineCode)
+                ).joinToString("-")
+
+                val vehicleId = vehicleCache[vehicleKey] ?: run {
+                    val inserted = dao.insertVehicle(
+                        CatalogVehicleEntity(
+                            brandId = brandId,
+                            vehicleKey = vehicleKey,
+                            make = row.brand,
+                            model = row.model,
+                            variant = row.variant,
+                            yearStart = row.yearStart,
+                            yearEnd = row.yearEnd,
+                            fuelType = row.fuelType,
+                            engineCode = row.engineCode,
+                            bodyType = row.bodyType,
+                            transmission = row.transmission
+                        )
+                    )
+                    val resolved = if (inserted > 0) {
+                        newVehicles += 1
+                        inserted
+                    } else {
+                        dao.findVehicleByKey(vehicleKey)?.id ?: 0L
+                    }
+                    vehicleCache[vehicleKey] = resolved
+                    resolved
+                }
+
+                val partNumber = row.partNumber.trim()
+                val partId = partCache[partNumber] ?: run {
+                    val inserted = dao.insertPart(
+                        CatalogPartEntity(
+                            partNumber = partNumber,
+                            normalizedPartNumber = normalizeCode(partNumber),
+                            partName = row.partName,
+                            brandName = row.brand,
+                            category = row.category,
+                            oemOrAftermarket = row.oemOrAftermarket,
+                            supplier = row.supplier,
+                            mrp = row.mrp,
+                            stock = row.stock,
+                            warrantyMonths = row.warrantyMonths,
+                            fitmentNotes = row.fitmentNotes,
+                            alternatePartNumbers = row.alternatePartNumbers,
+                            hsnCode = row.hsnCode,
+                            gstRate = row.gstRate,
+                            imageUrl = row.imageUrl,
+                            syncSource = row.syncSource.ifBlank { source }
+                        )
+                    )
+                    val resolved = if (inserted > 0) {
+                        newParts += 1
+                        inserted
+                    } else {
+                        dao.findPartByNumber(partNumber)?.id ?: 0L
+                    }
+                    partCache[partNumber] = resolved
+                    resolved
+                }
+
+                dao.insertFitment(
+                    CatalogFitmentEntity(
+                        partId = partId,
+                        vehicleId = vehicleId,
+                        notes = row.fitmentNotes
+                    )
+                )
+                newFitments += 1
+
+                val vehicleText = listOf(row.brand, row.model, row.variant, row.fuelType, row.engineCode, row.bodyType, row.transmission)
+                    .joinToString(" ")
+                val existingFts = dao.findPartFts(partId)
+                val mergedVehicleText = mergeSearchText(existingFts?.vehicleText.orEmpty(), vehicleText)
+                val mergedNotes = mergeSearchText(existingFts?.fitmentNotes.orEmpty(), row.fitmentNotes)
+                val mergedAlternates = mergeSearchText(existingFts?.alternatePartNumbers.orEmpty(), row.alternatePartNumbers)
+                dao.upsertPartFts(
+                    CatalogPartFtsEntity(
+                        rowId = partId,
+                        partNumber = partNumber,
+                        partName = row.partName,
+                        brandName = row.brand,
+                        category = row.category,
+                        supplier = row.supplier,
+                        vehicleText = mergedVehicleText,
+                        alternatePartNumbers = mergedAlternates,
+                        fitmentNotes = mergedNotes
+                    )
+                )
+            }
+        }
+
+        val result = CatalogImportResult(
+            success = true,
+            source = source,
+            importedBrands = newBrands,
+            importedVehicles = newVehicles,
+            importedParts = newParts,
+            importedFitments = newFitments,
+            message = "Imported ${rows.size} rows into catalog architecture"
+        )
+        logEvent(result)
+        return result
+    }
+
+    private suspend fun logEvent(result: CatalogImportResult) {
+        dao.insertSyncEvent(
+            CatalogSyncEventEntity(
+                source = result.source,
+                status = if (result.success) "Success" else "Failed",
+                importedBrands = result.importedBrands,
+                importedVehicles = result.importedVehicles,
+                importedParts = result.importedParts,
+                importedFitments = result.importedFitments,
+                note = result.message
+            )
+        )
+    }
+
+    private fun parseJsonArray(raw: String): List<CatalogImportRow> {
+        val array = JSONArray(raw)
+        val rows = mutableListOf<CatalogImportRow>()
+        for (index in 0 until array.length()) {
+            val obj = array.optJSONObject(index) ?: continue
+            jsonToRow(obj)?.let(rows::add)
+        }
+        return rows
+    }
+
+    private fun parseJsonObject(raw: String): List<CatalogImportRow> {
+        val json = JSONObject(raw)
+        val data = json.optJSONArray("data")
+        if (data != null) return parseJsonArray(data.toString())
+        return listOfNotNull(jsonToRow(json))
+    }
+
+    private fun jsonToRow(obj: JSONObject): CatalogImportRow? {
+        val brand = firstString(obj, "brand", "make")
+        val model = firstString(obj, "model")
+        val partNumber = firstString(obj, "partNumber", "sku", "code")
+        val partName = firstString(obj, "partName", "name", "title")
+        if (brand.isBlank() || model.isBlank() || partNumber.isBlank() || partName.isBlank()) return null
+        return CatalogImportRow(
+            brand = brand,
+            model = model,
+            variant = firstString(obj, "variant", "trim", "grade").ifBlank { "Standard" },
+            yearStart = firstString(obj, "yearStart", "fromYear").toIntOrNull() ?: 2015,
+            yearEnd = firstString(obj, "yearEnd", "toYear").toIntOrNull() ?: 2026,
+            fuelType = firstString(obj, "fuelType", "fuel").ifBlank { "Petrol" },
+            engineCode = firstString(obj, "engineCode", "engine").ifBlank { "Unknown" },
+            bodyType = firstString(obj, "bodyType").ifBlank { "Passenger" },
+            transmission = firstString(obj, "transmission").ifBlank { "Manual" },
+            partNumber = partNumber,
+            partName = partName,
+            category = firstString(obj, "category").ifBlank { "Misc" },
+            oemOrAftermarket = firstString(obj, "oemOrAftermarket", "type").ifBlank { "OEM" },
+            supplier = firstString(obj, "supplier", "vendor").ifBlank { "Unknown Supplier" },
+            mrp = firstString(obj, "mrp", "price").toDoubleOrNull() ?: 0.0,
+            stock = firstString(obj, "stock", "qty").toIntOrNull() ?: 0,
+            warrantyMonths = firstString(obj, "warrantyMonths", "warranty").toIntOrNull() ?: 0,
+            fitmentNotes = firstString(obj, "fitmentNotes", "notes"),
+            alternatePartNumbers = firstString(obj, "alternatePartNumbers", "alternates"),
+            hsnCode = firstString(obj, "hsnCode", "hsn"),
+            gstRate = firstString(obj, "gstRate", "gst").toDoubleOrNull() ?: 18.0,
+            imageUrl = firstString(obj, "imageUrl", "image"),
+            syncSource = firstString(obj, "syncSource", "source").ifBlank { "JSON import" }
+        )
+    }
+
+    private fun parseCsv(raw: String): List<CatalogImportRow> {
+        val lines = raw.lines().filter { it.isNotBlank() }
+        if (lines.isEmpty()) return emptyList()
+        val headers = splitCsvLine(lines.first()).map { it.trim() }
+        return lines.drop(1).mapNotNull { line ->
+            val values = splitCsvLine(line)
+            val map = headers.mapIndexed { index, header ->
+                header to values.getOrElse(index) { "" }
+            }.toMap()
+            val brand = map["brand"].orEmpty()
+            val model = map["model"].orEmpty()
+            val partNumber = map["partNumber"].orEmpty()
+            val partName = map["partName"].orEmpty()
+            if (brand.isBlank() || model.isBlank() || partNumber.isBlank() || partName.isBlank()) {
+                null
+            } else {
+                CatalogImportRow(
+                    brand = brand,
+                    model = model,
+                    variant = map["variant"].orEmpty().ifBlank { "Standard" },
+                    yearStart = map["yearStart"].toIntOrNull() ?: 2015,
+                    yearEnd = map["yearEnd"].toIntOrNull() ?: 2026,
+                    fuelType = map["fuelType"].orEmpty().ifBlank { "Petrol" },
+                    engineCode = map["engineCode"].orEmpty().ifBlank { "Unknown" },
+                    bodyType = map["bodyType"].orEmpty().ifBlank { "Passenger" },
+                    transmission = map["transmission"].orEmpty().ifBlank { "Manual" },
+                    partNumber = partNumber,
+                    partName = partName,
+                    category = map["category"].orEmpty().ifBlank { "Misc" },
+                    oemOrAftermarket = map["oemOrAftermarket"].orEmpty().ifBlank { "OEM" },
+                    supplier = map["supplier"].orEmpty().ifBlank { "Unknown Supplier" },
+                    mrp = map["mrp"].toDoubleOrNull() ?: 0.0,
+                    stock = map["stock"].toIntOrNull() ?: 0,
+                    warrantyMonths = map["warrantyMonths"].toIntOrNull() ?: 0,
+                    fitmentNotes = map["fitmentNotes"].orEmpty(),
+                    alternatePartNumbers = map["alternatePartNumbers"].orEmpty(),
+                    hsnCode = map["hsnCode"].orEmpty(),
+                    gstRate = map["gstRate"].toDoubleOrNull() ?: 18.0,
+                    imageUrl = map["imageUrl"].orEmpty(),
+                    syncSource = map["syncSource"].orEmpty().ifBlank { "CSV import" }
+                )
+            }
+        }
+    }
+
+    private fun splitCsvLine(line: String): List<String> {
+        val result = mutableListOf<String>()
+        val current = StringBuilder()
+        var inQuotes = false
+        var index = 0
+        while (index < line.length) {
+            val char = line[index]
+            when {
+    

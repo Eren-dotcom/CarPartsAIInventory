@@ -1,0 +1,12 @@
+POS)
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+rootProject.name = "CarPartsAIInventory"
+include(":app")
+EOF
+
+echo "Project recreated in $PROJECT_DIR"

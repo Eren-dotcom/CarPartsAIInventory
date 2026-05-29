@@ -1,0 +1,1209 @@
+ogSyncUrl) }
+    var catalogKey by remember { mutableStateOf(viewModel.settings.catalogSyncApiKey) }
+
+    ScreenColumn {
+        Text("Settings", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(12.dp))
+        SettingToggle("Offline AI enabled", viewModel.settings.useOfflineAi) { viewModel.updateSettings(useOfflineAi = it) }
+        SettingToggle("Cloud fallback enabled", viewModel.settings.useCloudFallback) { viewModel.updateSettings(useCloudFallback = it) }
+        Spacer(Modifier.height(12.dp))
+        Text("Cloud provider")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(CloudProvider.Gemini, CloudProvider.OpenRouter).forEach { provider ->
+                FilterChip(
+                    selected = viewModel.settings.cloudProvider == provider,
+                    onClick = { viewModel.updateSettings(cloudProvider = provider) },
+                    label = { Text(provider.name) }
+                )
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        LabeledField("AI API key", apiKey) {
+            apiKey = it
+            viewModel.updateSettings(apiKey = it)
+        }
+        LabeledField("AI model", model) {
+            model = it
+            viewModel.updateSettings(cloudModel = it)
+        }
+        Spacer(Modifier.height(8.dp))
+        SectionTitle("Remote product lookup after scan")
+        LabeledField("Product lookup endpoint URL", lookupUrl, minLines = 2) {
+            lookupUrl = it
+            viewModel.updateSettings(productLookupUrl = it)
+        }
+        LabeledField("Product lookup API key", lookupKey) {
+            lookupKey = it
+            viewModel.updateSettings(productLookupApiKey = it)
+        }
+        EmptyHint("Example remote endpoint behavior: GET your-endpoint?code=SCANNED_VALUE and return JSON fields like name, brand, partNumber, price, stock, supplier, description, url.")
+        Spacer(Modifier.height(12.dp))
+        SectionTitle("Massive catalog sync settings")
+        LabeledField("Catalog sync endpoint URL", catalogUrl, minLines = 2) {
+            catalogUrl = it
+            viewModel.updateSettings(catalogSyncUrl = it)
+        }
+        LabeledField("Catalog sync API key", catalogKey) {
+            catalogKey = it
+            viewModel.updateSettings(catalogSyncApiKey = it)
+        }
+        EmptyHint("Use this for large supplier sync later. The new catalog module is ready for offline import now and endpoint sync next.")
+        Spacer(Modifier.height(16.dp))
+        SectionTitle("Built feature checklist")
+        viewModel.ideas.forEach {
+            FeatureLine(it.title, it.status)
+        }
+    }
+}
+
+@Composable
+private fun ScreenColumn(content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.Top,
+        content = content
+    )
+}
+
+@Composable
+private fun StatCard(title: String, value: String, modifier: Modifier = Modifier) {
+    Card(modifier = modifier) {
+        Column(Modifier.padding(16.dp)) {
+            Text(title, style = MaterialTheme.typography.labelLarge)
+            Text(value, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+private fun InventoryMiniCard(part: Part, highlight: Boolean = false) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = if (highlight) CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer) else CardDefaults.cardColors()
+    ) {
+        Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(part.name, fontWeight = FontWeight.SemiBold)
+                Text("${part.partNumber} • ${part.brand} • ${part.category}")
+            }
+            Text("${part.stock}/${part.reorderLevel}")
+        }
+    }
+}
+
+@Composable
+private fun InventoryFullCard(part: Part, related: List<Part>) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("${part.name} (${part.partNumber})", fontWeight = FontWeight.SemiBold)
+            Text("${part.brand} • ${part.category} • Supplier: ${part.supplier}")
+            Text("Stock ${part.stock} • Reorder ${part.reorderLevel} • ₹${part.unitPrice}")
+            if (part.barcode.isNotBlank()) Text("Barcode/QR: ${part.barcode}")
+            if (part.vehicleTags.isNotEmpty()) Text("Vehicles: ${part.vehicleTags.joinToString()}")
+            if (part.description.isNotBlank()) Text(part.description)
+            Text("Warranty: ${part.warrantyMonths} months")
+            if (related.isNotEmpty()) Text("Related suggestions: ${related.joinToString { it.partNumber }}", style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+@Composable
+private fun VehicleCard(vehicle: VehicleProfile, parts: List<Part>) {
+    val suggestions = parts.filter { part -> part.vehicleTags.any { tag -> tag.contains(vehicle.make, true) || tag.contains(vehicle.model, true) || tag.contains(vehicle.year, true) } }.take(4)
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(vehicle.nickname, fontWeight = FontWeight.SemiBold)
+            Text("${vehicle.make} ${vehicle.model} ${vehicle.year} • ${vehicle.registration}")
+            Text("VIN: ${vehicle.vin}")
+            Text(vehicle.notes)
+            if (suggestions.isNotEmpty()) Text("Suggested parts: ${suggestions.joinToString { it.partNumber }}")
+        }
+    }
+}
+
+@Composable
+private fun JobCard(job: ServiceJob, vehicle: VehicleProfile?, allParts: List<Part>, onDone: () -> Unit) {
+    val suggested = AiToolkit.recommendPartsForJob(job, allParts, vehicle)
+    val quote = AiToolkit.quoteText(job, suggested, vehicle)
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(job.title, fontWeight = FontWeight.SemiBold)
+            Text("Vehicle: ${vehicle?.nickname ?: job.vehicleId}")
+            Text("Complaint: ${job.complaint}")
+            Text("Mechanic: ${job.mechanic} • Status: ${job.status}")
+            if (suggested.isNotEmpty()) {
+                Text("Suggested parts: ${suggested.joinToString { it.partNumber }}")
+                Text(quote, style = MaterialTheme.typography.bodySmall)
+            }
+            if (job.status != com.arena.carpartsai.data.JobStatus.Done) {
+                TextButton(onClick = onDone) { Text("Mark done") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DiagramCard(diagram: Diagram) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(diagram.title, fontWeight = FontWeight.SemiBold)
+            Text("Assembly: ${diagram.assembly}")
+            Text("Hotspots: ${diagram.hotspots.joinToString()}")
+            Text(diagram.note)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(100.dp)
+                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("Exploded diagram placeholder")
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScanHistoryCard(item: ScanHistoryItem) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp)) {
+            Text(item.title, fontWeight = FontWeight.SemiBold)
+            Text("${item.code} • ${item.format} • ${item.timestamp}")
+            Text(item.note, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+
+@Composable
+private fun InventoryCatalogSplitCard() {
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+        Card(modifier = Modifier.weight(1f), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("📦 Local Inventory", fontWeight = FontWeight.Bold)
+                Text("Stock, sales, scan actions, invoices, and workshop operations live here.", style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        Card(modifier = Modifier.weight(1f), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("🧭 Master Catalogue", fontWeight = FontWeight.Bold)
+                Text("Large offline parts catalog, fitment search, imports, and supplier sync live here.", style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PremiumOverviewBanner() {
+    Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.Transparent)) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    brush = Brush.linearGradient(
+                        colors = listOf(Color(0xFF111827), Color(0xFF1D4ED8), Color(0xFF0F766E))
+                    ),
+                    shape = RoundedCornerShape(24.dp)
+                )
+                .padding(18.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("🏁 Smart Garage Command Center", color = Color.White, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Text(
+                    "Beautiful offline-first inventory, scan workflows, service jobs, and large catalog architecture in one place.",
+                    color = Color.White.copy(alpha = 0.92f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionTitle(title: String) {
+    Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+}
+
+@Composable
+private fun InsightRow(title: String, detail: String, severity: String) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp)) {
+            Text(title, fontWeight = FontWeight.SemiBold)
+            Text(detail)
+            Text(
+                "Severity: $severity",
+                style = MaterialTheme.typography.bodySmall,
+                color = when (severity) {
+                    "High" -> Color(0xFFB00020)
+                    "Medium" -> Color(0xFF9C6A00)
+                    else -> MaterialTheme.colorScheme.primary
+                }
+            )
+        }
+    }
+    Spacer(Modifier.height(8.dp))
+}
+
+@Composable
+private fun FeatureLine(title: String, status: IdeaStatus) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(title, modifier = Modifier.weight(1f))
+        val color = when (status) {
+            IdeaStatus.Built -> Color(0xFF1B5E20)
+            IdeaStatus.Hook -> Color(0xFF9C6A00)
+            IdeaStatus.Planned -> Color(0xFF1565C0)
+        }
+        Box(
+            modifier = Modifier
+                .background(color.copy(alpha = 0.12f), RoundedCornerShape(16.dp))
+                .padding(horizontal = 10.dp, vertical = 6.dp)
+        ) {
+            Text(status.name, color = color)
+        }
+    }
+    Spacer(Modifier.height(8.dp))
+}
+
+@Composable
+private fun SettingToggle(title: String, checked: Boolean, onChecked: (Boolean) -> Unit) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(title)
+            Switch(checked = checked, onCheckedChange = onChecked)
+        }
+    }
+}
+
+@Composable
+private fun EmptyHint(text: String) {
+    Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+        Text(text, modifier = Modifier.padding(16.dp))
+    }
+}
+
+@Composable
+private fun LabeledField(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier.fillMaxWidth(),
+    minLines: Int = 1,
+    onValueChange: (String) -> Unit
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        label = { Text(label) },
+        modifier = modifier,
+        minLines = minLines
+    )
+    Spacer(Modifier.height(8.dp))
+}
+EOF
+
+mkdir -p 'app/src/main/java/com/arena/carpartsai/ui'
+cat > 'app/src/main/java/com/arena/carpartsai/ui/CatalogInfrastructurePanel.kt' <<'EOF'
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
+package com.arena.carpartsai.ui
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.weight
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.arena.carpartsai.MainViewModel
+import com.arena.carpartsai.catalog.CatalogImportResult
+import com.arena.carpartsai.catalog.CatalogPartEntity
+import com.arena.carpartsai.catalog.CatalogRepository
+import com.arena.carpartsai.catalog.CatalogSeedBuilder
+import com.arena.carpartsai.catalog.CatalogStats
+import com.arena.carpartsai.catalog.CatalogSyncEventEntity
+import kotlinx.coroutines.launch
+
+@Composable
+fun CatalogInfrastructurePanel(viewModel: MainViewModel) {
+    val context = LocalContext.current
+    val repository = remember { CatalogRepository(context) }
+    val scope = rememberCoroutineScope()
+
+    var stats by remember { mutableStateOf(CatalogStats()) }
+    var events by remember { mutableStateOf(emptyList<CatalogSyncEventEntity>()) }
+    var recentParts by remember { mutableStateOf(emptyList<CatalogPartEntity>()) }
+    var lastResult by remember {
+        mutableStateOf(
+            CatalogImportResult(
+                success = true,
+                source = "Catalog architecture",
+                importedBrands = 0,
+                importedVehicles = 0,
+                importedParts = 0,
+                importedFitments = 0,
+                message = "Import-ready massive Indian catalog architecture is configured."
+            )
+        )
+    }
+
+    fun refresh() {
+        scope.launch {
+            stats = repository.getStats()
+            events = repository.recentEvents()
+            recentParts = repository.recentParts()
+        }
+    }
+
+    LaunchedEffect(Unit) { refresh() }
+
+    val csvPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                lastResult = repository.importFromUri(context, uri)
+                refresh()
+            }
+        }
+    }
+    val jsonPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                lastResult = repository.importFromUri(context, uri)
+                refresh()
+            }
+        }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        CatalogSectionTitle("Massive Indian catalog infrastructure")
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Offline + sync-ready catalog architecture", fontWeight = FontWeight.SemiBold)
+                Text(
+                    "Built for large Indian passenger-car spare-parts catalogs with brand/model/variant/year, part master, fitment mapping, import pipeline, and sync logging.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Text(
+                    "Seed coverage includes Indian-market brands such as ${CatalogSeedBuilder.supportedBrandNames().joinToString()}",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+            StatTile("Brands", stats.brandCount.toString(), Modifier.weight(1f))
+            StatTile("Vehicles", stats.vehicleCount.toString(), Modifier.weight(1f))
+            StatTile("Parts", stats.partCount.toString(), Modifier.weight(1f))
+            StatTile("Fitments", stats.fitmentCount.toString(), Modifier.weight(1f))
+        }
+
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = {
+                scope.launch {
+                    lastResult = repository.seedIndianCatalog()
+                    refresh()
+                }
+            }) {
+                Text("Seed sample Indian catalog")
+            }
+            OutlinedButton(onClick = { csvPicker.launch("text/*") }) {
+                Text("Import CSV")
+            }
+            OutlinedButton(onClick = { jsonPicker.launch("application/json") }) {
+                Text("Import JSON")
+            }
+            OutlinedButton(onClick = {
+                scope.launch {
+                    lastResult = repository.syncFromEndpoint(
+                        url = viewModel.settings.catalogSyncUrl,
+                        apiKey = viewModel.settings.catalogSyncApiKey
+                    )
+                    refresh()
+                }
+            }) {
+                Text("Test sync readiness")
+            }
+            OutlinedButton(onClick = {
+                scope.launch {
+                    lastResult = repository.clearCatalog()
+                    refresh()
+                }
+            }) {
+                Text("Clear catalog")
+            }
+        }
+
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = if (lastResult.success) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.errorContainer)
+        ) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(lastResult.source, fontWeight = FontWeight.SemiBold)
+                Text(lastResult.message)
+                Text(
+                    "New brands ${lastResult.importedBrands} • vehicles ${lastResult.importedVehicles} • parts ${lastResult.importedParts} • fitments ${lastResult.importedFitments}",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+        }
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Template files added to project assets", fontWeight = FontWeight.SemiBold)
+                Text("• app/src/main/assets/catalog_templates/indian_spares_catalog_template.csv")
+                Text("• app/src/main/assets/catalog_templates/indian_vehicle_catalog_template.csv")
+                Text("• app/src/main/assets/catalog_templates/seed_catalog_manifest.json")
+                Text(
+                    "You can upload a CSV/JSON export later and import it directly into the app architecture.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+        }
+
+        if (recentParts.isNotEmpty()) {
+            CatalogSectionTitle("Recent catalog parts")
+            recentParts.take(8).forEach { part ->
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp)) {
+                        Text(part.partName, fontWeight = FontWeight.SemiBold)
+                        Text("${part.partNumber} • ${part.brandName} • ${part.category}")
+                        Text("₹${part.mrp} • stock ${part.stock} • ${part.oemOrAftermarket}")
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+            }
+        }
+
+        if (events.isNotEmpty()) {
+            CatalogSectionTitle("Catalog import and sync history")
+            events.forEach { event ->
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp)) {
+                        Text("${event.source} • ${event.status}", fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "Brands ${event.importedBrands} • Vehicles ${event.importedVehicles} • Parts ${event.importedParts} • Fitments ${event.importedFitments}",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Text(event.note, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatTile(title: String, value: String, modifier: Modifier = Modifier) {
+    Card(modifier = modifier) {
+        Column(Modifier.padding(16.dp)) {
+            Text(title, style = MaterialTheme.typography.labelLarge)
+            Spacer(Modifier.height(4.dp))
+            Text(value, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+private fun CatalogSectionTitle(title: String) {
+    Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+}
+EOF
+
+mkdir -p 'app/src/main/java/com/arena/carpartsai/ui'
+cat > 'app/src/main/java/com/arena/carpartsai/ui/CatalogSearchPanel.kt' <<'EOF'
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
+package com.arena.carpartsai.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import androidx.paging.LoadState
+import androidx.paging.compose.collectAsLazyPagingItems
+import com.arena.carpartsai.catalog.CatalogFilterOptions
+import com.arena.carpartsai.catalog.CatalogRepository
+import com.arena.carpartsai.catalog.CatalogSearchResult
+
+@Composable
+fun CatalogSearchPanel(prefillQuery: String = "") {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val repository = remember { CatalogRepository(context) }
+
+    var query by remember { mutableStateOf(prefillQuery) }
+    var selectedMake by remember { mutableStateOf("") }
+    var selectedModel by remember { mutableStateOf("") }
+    var selectedFuel by remember { mutableStateOf("") }
+    var selectedCategory by remember { mutableStateOf("") }
+    var filters by remember { mutableStateOf(CatalogFilterOptions()) }
+
+    LaunchedEffect(prefillQuery) {
+        if (prefillQuery.isNotBlank() && prefillQuery != query) {
+            query = prefillQuery
+        }
+    }
+
+    LaunchedEffect(selectedMake) {
+        filters = repository.getFilterOptions(selectedMake)
+        if (selectedModel.isNotBlank() && selectedModel !in filters.models) selectedModel = ""
+        if (selectedFuel.isNotBlank() && selectedFuel !in filters.fuelTypes) selectedFuel = ""
+        if (selectedCategory.isNotBlank() && selectedCategory !in filters.categories) selectedCategory = ""
+    }
+
+    val pagingItems = remember(query, selectedMake, selectedModel, selectedFuel, selectedCategory) {
+        repository.searchPager(query, selectedMake, selectedModel, selectedFuel, selectedCategory)
+    }.collectAsLazyPagingItems()
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        CatalogHeroCard()
+
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("Search 100k+ / 500k+ parts by name, part no, alternates, fitment") },
+            supportingText = { Text("FTS-powered search, vehicle filters, and paging-ready results") }
+        )
+
+        FilterSection(
+            title = "Make",
+            values = filters.makes,
+            selected = selectedMake,
+            onSelect = {
+                selectedMake = it
+                selectedModel = ""
+            }
+        )
+        FilterSection(
+            title = "Model",
+            values = filters.models,
+            selected = selectedModel,
+            onSelect = { selectedModel = it }
+        )
+        FilterSection(
+            title = "Fuel",
+            values = filters.fuelTypes,
+            selected = selectedFuel,
+            onSelect = { selectedFuel = it }
+        )
+        FilterSection(
+            title = "Category",
+            values = filters.categories,
+            selected = selectedCategory,
+            onSelect = { selectedCategory = it }
+        )
+
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            AssistChip(
+                onClick = {
+                    query = ""
+                    selectedMake = ""
+                    selectedModel = ""
+                    selectedFuel = ""
+                    selectedCategory = ""
+                },
+                label = { Text("Clear filters") },
+                colors = AssistChipDefaults.assistChipColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+            )
+            AssistChip(onClick = { query = "brake pad" }, label = { Text("Try: brake pad") })
+            AssistChip(onClick = { query = "oil filter" }, label = { Text("Try: oil filter") })
+            AssistChip(onClick = { query = "clutch kit" }, label = { Text("Try: clutch kit") })
+        }
+
+        when (pagingItems.loadState.refresh) {
+            is LoadState.Loading -> {
+                Box(modifier = Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
+                }
+            }
+            is LoadState.Error -> {
+                EmptyCatalogHint("Catalog search failed. Check imported data or sync source.")
+            }
+            else -> {
+                if (pagingItems.itemCount == 0) {
+                    EmptyCatalogHint("No catalog results yet. Seed a sample catalog or import CSV/JSON in the Catalog tab.")
+                } else {
+                    Text(
+                        "Paged catalog results: ${pagingItems.itemCount}+ loaded",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.height(520.dp)) {
+                        items(pagingItems.itemCount) { index ->
+                            val item = pagingItems[index]
+                            if (item != null) {
+                                CatalogSearchResultCard(item)
+                            }
+                        }
+                        if (pagingItems.loadState.append is LoadState.Loading) {
+                            item {
+                                Box(modifier = Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                                    CircularProgressIndicator()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CatalogHeroCard() {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = Color.Transparent)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    brush = Brush.linearGradient(
+                        colors = listOf(Color(0xFF0F172A), Color(0xFF1D4ED8), Color(0xFF14B8A6))
+                    ),
+                    shape = RoundedCornerShape(24.dp)
+                )
+                .padding(18.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("🚗 Massive Catalog Search", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 22.sp)
+                Text(
+                    "Phase C adds full-text catalog search, vehicle-fitment filters, paging-ready browsing, and a cleaner premium UI for large Indian spare-parts catalogs.",
+                    color = Color.White.copy(alpha = 0.92f)
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MetricPill("FTS Search")
+                    MetricPill("Vehicle Fitment")
+                    MetricPill("Paging")
+                    MetricPill("Sync Ready")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MetricPill(text: String) {
+    Box(
+        modifier = Modifier
+            .background(Color.White.copy(alpha = 0.16f), RoundedCornerShape(16.dp))
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+    ) {
+        Text(text, color = Color.White, fontSize = 12.sp)
+    }
+}
+
+@Composable
+private fun FilterSection(title: String, values: List<String>, selected: String, onSelect: (String) -> Unit) {
+    if (values.isEmpty()) return
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(
+                selected = selected.isBlank(),
+                onClick = { onSelect("") },
+                label = { Text("All") }
+            )
+            values.take(18).forEach { value ->
+                FilterChip(
+                    selected = selected == value,
+                    onClick = { onSelect(value) },
+                    label = { Text(value) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CatalogSearchResultCard(item: CatalogSearchResult) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
+        Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            if (item.imageUrl.isNotBlank()) {
+                AsyncImage(
+                    model = item.imageUrl,
+                    contentDescription = item.partName,
+                    modifier = Modifier
+                        .width(96.dp)
+                        .height(96.dp)
+                        .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(18.dp))
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .width(96.dp)
+                        .height(96.dp)
+                        .background(
+                            Brush.linearGradient(listOf(Color(0xFFDCE7FF), Color(0xFFC7F9F1))),
+                            RoundedCornerShape(18.dp)
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(item.category.take(2).uppercase(), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                }
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(14.dp))
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Text(item.category, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Text(item.brandName, color = MaterialTheme.colorScheme.secondary, fontWeight = FontWeight.Medium)
+                }
+                Text(item.partName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text("${item.partNumber} • ${item.oemOrAftermarket} • Supplier: ${item.supplier}")
+                Text("Fitment: ${item.make} ${item.model} ${item.variant} (${item.yearStart}-${item.yearEnd}) • ${item.fuelType} • ${item.transmission}")
+                if (item.fitmentNotes.isNotBlank()) {
+                    Text(item.fitmentNotes, style = MaterialTheme.typography.bodySmall)
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("₹${item.mrp}", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                    Box(
+                        modifier = Modifier
+                            .background(
+                                if (item.stock > 5) Color(0xFFD1FAE5) else Color(0xFFFDE68A),
+                                RoundedCornerShape(14.dp)
+                            )
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Text("Stock ${item.stock}")
+                    }
+                }
+                if (item.alternatePartNumbers.isNotBlank()) {
+                    Text("Alternates: ${item.alternatePartNumbers}", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmptyCatalogHint(text: String) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+    ) {
+        Text(text, modifier = Modifier.padding(16.dp))
+    }
+}
+EOF
+
+mkdir -p 'app/src/main/java/com/arena/carpartsai/ui'
+cat > 'app/src/main/java/com/arena/carpartsai/ui/LiveCameraScannerPanel.kt' <<'EOF'
+package com.arena.carpartsai.ui
+
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.Preview
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.view.PreviewView
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import com.google.mlkit.vision.barcode.BarcodeScanning
+import com.google.mlkit.vision.common.InputImage
+import java.util.concurrent.Executors
+
+@Composable
+fun LiveCameraScannerPanel(
+    title: String,
+    subtitle: String,
+    onCodeDetected: (value: String, format: String) -> Unit
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val previewView = remember {
+        PreviewView(context).apply {
+            scaleType = PreviewView.ScaleType.FILL_CENTER
+        }
+    }
+    val cameraProviderFuture = remember { ProcessCameraProvider.getInstance(context) }
+    val executor = remember { Executors.newSingleThreadExecutor() }
+    var hasPermission by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        )
+    }
+    var statusText by remember { mutableStateOf("Point camera at QR or barcode") }
+    var lastScanValue by remember { mutableStateOf("") }
+    var lastScanTime by remember { mutableLongStateOf(0L) }
+
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        hasPermission = granted
+    }
+
+    DisposableEffect(hasPermission) {
+        if (!hasPermission) {
+            onDispose { }
+        } else {
+            val scanner = BarcodeScanning.getClient()
+            val preview = Preview.Builder().build().also {
+                it.surfaceProvider = previewView.surfaceProvider
+            }
+            val analysis = ImageAnalysis.Builder()
+                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                .build()
+
+            analysis.setAnalyzer(executor) { imageProxy ->
+                val mediaImage = imageProxy.image
+                if (mediaImage == null) {
+                    imageProxy.close()
+                    return@setAnalyzer
+                }
+                val input = InputImage.fromMediaImage(mediaImage, imageProxy.imageInfo.rotationDegrees)
+                scanner.process(input)
+                    .addOnSuccessListener { barcodes ->
+                        val detected = barcodes.firstOrNull { !it.rawValue.isNullOrBlank() }
+                        val value = detected?.rawValue.orEmpty()
+                        val now = System.currentTimeMillis()
+                        if (value.isNotBlank() && (value != lastScanValue || now - lastScanTime > 1800)) {
+                            lastScanValue = value
+                            lastScanTime = now
+                            statusText = "Detected: $value"
+                            val format = when (detected?.format) {
+                                com.google.mlkit.vision.barcode.common.Barcode.FORMAT_QR_CODE -> "QR Code"
+                                com.google.mlkit.vision.barcode.common.Barcode.FORMAT_CODE_128 -> "Code 128"
+                                com.google.mlkit.vision.barcode.common.Barcode.FORMAT_EAN_13 -> "EAN-13"
+                                com.google.mlkit.vision.barcode.common.Barcode.FORMAT_UPC_A -> "UPC-A"
+                                com.google.mlkit.vision.barcode.common.Barcode.FORMAT_UPC_E -> "UPC-E"
+                                else -> "Barcode"
+                            }
+                            onCodeDetected(value, format)
+                        }
+                    }
+                    .addOnCompleteListener { imageProxy.close() }
+            }
+
+            val mainExecutor = ContextCompat.getMainExecutor(context)
+            cameraProviderFuture.addListener({
+                runCatching {
+                    val provider = cameraProviderFuture.get()
+                    provider.unbindAll()
+                    provider.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
+                }.onFailure {
+                    statusText = it.message ?: "Camera start failed"
+                }
+            }, mainExecutor)
+
+            onDispose {
+                runCatching {
+                    analysis.clearAnalyzer()
+                    scanner.close()
+                    cameraProviderFuture.get().unbindAll()
+                }
+            }
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            executor.shutdown()
+        }
+    }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = Color.Transparent)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    brush = Brush.linearGradient(listOf(Color(0xFF020617), Color(0xFF0F172A), Color(0xFF1E3A8A))),
+                    shape = RoundedCornerShape(24.dp)
+                )
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(title, color = Color.White, style = MaterialTheme.typography.titleLarge)
+            Text(subtitle, color = Color.White.copy(alpha = 0.84f), style = MaterialTheme.typography.bodySmall)
+
+            if (hasPermission) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(280.dp)
+                        .background(Color.Black, RoundedCornerShape(20.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    AndroidView(
+                        factory = { previewView },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(280.dp)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.78f)
+                            .height(160.dp)
+                            .background(Color.White.copy(alpha = 0.06f), RoundedCornerShape(18.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("Align code inside this area", color = Color.White.copy(alpha = 0.85f))
+                    }
+                }
+                Text(statusText, color = Color.White, style = MaterialTheme.typography.bodySmall)
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(180.dp)
+                        .background(Color(0xFF111827), RoundedCornerShape(20.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("Camera permission required", color = Color.White)
+                        Spacer(Modifier.height(8.dp))
+                        Button(onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) }) {
+                            Text("Grant camera access")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+EOF
+
+mkdir -p 'app/src/main/java/com/arena/carpartsai/ui/theme'
+cat > 'app/src/main/java/com/arena/carpartsai/ui/theme/ArenaTheme.kt' <<'EOF'
+package com.arena.carpartsai.ui.theme
+
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
+import androidx.compose.material3.Typography
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+
+private val LightColors = lightColorScheme(
+    primary = Color(0xFF1D4ED8),
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFFDCE7FF),
+    onPrimaryContainer = Color(0xFF0F172A),
+    secondary = Color(0xFF0F766E),
+    onSecondary = Color.White,
+    secondaryContainer = Color(0xFFD8FBF7),
+    onSecondaryContainer = Color(0xFF042F2E),
+    tertiary = Color(0xFF7C3AED),
+    background = Color(0xFFF8FAFC),
+    surface = Color.White,
+    surfaceVariant = Color(0xFFF1F5F9),
+    outline = Color(0xFFCBD5E1),
+    error = Color(0xFFB91C1C),
+    errorContainer = Color(0xFFFEE2E2)
+)
+
+private val DarkColors = darkColorScheme(
+    primary = Color(0xFF60A5FA),
+    onPrimary = Color(0xFF082F49),
+    primaryContainer = Color(0xFF1E3A8A),
+    secondary = Color(0xFF2DD4BF),
+    tertiary = Color(0xFFC4B5FD),
+    background = Color(0xFF020617),
+    surface = Color(0xFF0F172A),
+    surfaceVariant = Color(0xFF111827),
+    outline = Color(0xFF334155),
+    error = Color(0xFFFCA5A5)
+)
+
+private val ArenaShapes = Shapes(
+    small = RoundedCornerShape(14.dp),
+    medium = RoundedCornerShape(20.dp),
+    large = RoundedCornerShape(28.dp)
+)
+
+@Composable
+fun ArenaTheme(content: @Composable () -> Unit) {
+    MaterialTheme(
+        colorScheme = if (isSystemInDarkTheme()) DarkColors else LightColors,
+        typography = Typography(),
+        shapes = ArenaShapes,
+        content = content
+    )
+}
+EOF
+
+mkdir -p 'app/src/main/res/values'
+cat > 'app/src/main/res/values/strings.xml' <<'EOF'
+<resources>
+    <string name="app_name">Car Parts AI Inventory</string>
+</resources>
+EOF
+
+mkdir -p 'app/src/main/res/values'
+cat > 'app/src/main/res/values/themes.xml' <<'EOF'
+<resources>
+    <style name="Theme.CarPartsAIInventory" parent="Theme.Material3.DayNight.NoActionBar" />
+</resources>
+EOF
+
+mkdir -p 'app/src/main/res/xml'
+cat > 'app/src/main/res/xml/backup_rules.xml' <<'EOF'
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content />
+EOF
+
+mkdir -p 'app/src/main/res/xml'
+cat > 'app/src/main/res/xml/data_extraction_rules.xml' <<'EOF'
+<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+    <cloud-backup />
+    <device-transfer />
+</data-extraction-rules>
+EOF
+
+mkdir -p 'app/src/main/res/xml'
+cat > 'app/src/main/res/xml/network_security_config.xml' <<'EOF'
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>
+EOF
+
+cat > 'build.gradle.kts' <<'EOF'
+plugins {
+    id("com.android.application") version "8.5.2" apply false
+    id("org.jetbrains.kotlin.android") version "2.0.21" apply false
+    id("org.jetbrains.kotlin.plugin.compose") version "2.0.21" apply false
+    id("com.google.devtools.ksp") version "2.0.21-1.0.27" apply false
+}
+EOF
+
+cat > 'gradle.properties' <<'EOF'
+org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+android.useAndroidX=true
+kotlin.code.style=official
+android.nonTransitiveRClass=true
+EOF
+
+cat > 'settings.gradle.kts' <<'EOF'
+pluginManagement {
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_RE

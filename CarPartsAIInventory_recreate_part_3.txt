@@ -1,0 +1,1138 @@
+            char == '"' -> inQuotes = !inQuotes
+                char == ',' && !inQuotes -> {
+                    result.add(current.toString().trim())
+                    current.clear()
+                }
+                else -> current.append(char)
+            }
+            index++
+        }
+        result.add(current.toString().trim())
+        return result
+    }
+
+    private fun mergeSearchText(existing: String, incoming: String): String {
+        if (incoming.isBlank()) return existing
+        if (existing.isBlank()) return incoming
+        return listOf(existing, incoming).distinct().joinToString(" ")
+    }
+
+    private fun firstString(json: JSONObject, vararg keys: String): String {
+        keys.forEach { key ->
+            val value = json.optString(key)
+            if (value.isNotBlank()) return value
+        }
+        return ""
+    }
+
+    private fun normalizeCode(value: String): String =
+        value.trim().uppercase().replace("[^A-Z0-9]".toRegex(), "")
+
+    private fun toFtsQuery(query: String): String {
+        return query.split(" ")
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .joinToString(" AND ") { "${it.replace("\"", "")}*" }
+            .ifBlank { "*" }
+    }
+}
+EOF
+
+mkdir -p 'app/src/main/java/com/arena/carpartsai/catalog'
+cat > 'app/src/main/java/com/arena/carpartsai/catalog/CatalogSeedBuilder.kt' <<'EOF'
+package com.arena.carpartsai.catalog
+
+object CatalogSeedBuilder {
+    private val brandModels = linkedMapOf(
+        "MARUTI" to listOf("Alto 800", "WagonR", "Swift", "Dzire", "Baleno", "Brezza", "Ertiga"),
+        "HYUNDAI" to listOf("Grand i10", "i20", "Venue", "Creta", "Verna"),
+        "TATA" to listOf("Tiago", "Altroz", "Punch", "Nexon", "Harrier", "Safari"),
+        "MAHINDRA" to listOf("Bolero", "Scorpio", "XUV300", "XUV700", "Thar"),
+        "TOYOTA" to listOf("Glanza", "Innova", "Fortuner", "Urban Cruiser", "Etios"),
+        "HONDA" to listOf("Amaze", "City", "Jazz", "WR-V", "Brio"),
+        "KIA" to listOf("Sonet", "Seltos", "Carens"),
+        "RENAULT" to listOf("Kwid", "Triber", "Kiger", "Duster"),
+        "NISSAN" to listOf("Magnite", "Sunny", "Terrano", "Micra"),
+        "VOLKSWAGEN" to listOf("Polo", "Vento", "Taigun", "Virtus"),
+        "SKODA" to listOf("Rapid", "Slavia", "Kushaq", "Laura"),
+        "FORD" to listOf("Figo", "Aspire", "EcoSport", "Endeavour"),
+        "CHEVROLET" to listOf("Beat", "Sail", "Cruze", "Enjoy"),
+        "FIAT" to listOf("Punto", "Linea", "Avventura"),
+        "MG" to listOf("Hector", "Astor", "Gloster", "Comet EV", "ZS EV"),
+        "JEEP" to listOf("Compass", "Meridian")
+    )
+
+    private val partTemplates = listOf(
+        PartTemplate("Front Brake Pad Set", "Brakes", "OEM", 1450.0, 8, 6, "87083000"),
+        PartTemplate("Rear Brake Shoe Kit", "Brakes", "Aftermarket", 980.0, 6, 6, "87083000"),
+        PartTemplate("Oil Filter", "Filters", "OEM", 320.0, 14, 3, "84212300"),
+        PartTemplate("Air Filter", "Filters", "Aftermarket", 540.0, 10, 3, "84213100"),
+        PartTemplate("Cabin Filter", "Filters", "Aftermarket", 450.0, 7, 3, "84213990"),
+        PartTemplate("Spark Plug Set", "Ignition", "Aftermarket", 760.0, 9, 0, "85111000"),
+        PartTemplate("Clutch Kit", "Transmission", "OEM", 2850.0, 4, 12, "87089300"),
+        PartTemplate("Front Shock Absorber", "Suspension", "Aftermarket", 1890.0, 5, 6, "87088000"),
+        PartTemplate("Wheel Bearing Kit", "Wheel Drive", "Aftermarket", 1330.0, 6, 6, "84822090"),
+        PartTemplate("Radiator Hose", "Cooling", "OEM", 690.0, 8, 3, "40093100"),
+        PartTemplate("Alternator Belt", "Engine", "Aftermarket", 570.0, 10, 0, "40103990"),
+        PartTemplate("Fuel Pump Module", "Fuel", "OEM", 3980.0, 3, 6, "84133090")
+    )
+
+    fun supportedBrandNames(): List<String> = brandModels.keys.toList()
+
+    fun buildSampleRows(): List<CatalogImportRow> {
+        val rows = mutableListOf<CatalogImportRow>()
+        brandModels.forEach { (brand, models) ->
+            models.forEachIndexed { modelIndex, model ->
+                val variants = listOf("Base", "Mid", "Top")
+                variants.forEachIndexed { variantIndex, variant ->
+                    val yearStart = 2015 + (modelIndex % 5)
+                    val yearEnd = 2026
+                    val fuelType = when {
+                        model.contains("EV") -> "Electric"
+                        variantIndex == 2 && (brand == "MAHINDRA" || brand == "TOYOTA") -> "Diesel"
+                        else -> "Petrol"
+                    }
+                    val engineCode = when (fuelType) {
+                        "Diesel" -> "D${model.take(2).uppercase()}${variantIndex + 1}"
+                        "Electric" -> "EV${model.take(2).uppercase()}${variantIndex + 1}"
+                        else -> "P${model.take(2).uppercase()}${variantIndex + 1}"
+                    }
+                    val bodyType = when {
+                        model.contains("Fortuner") || model.contains("Harrier") || model.contains("Safari") || model.contains("Thar") || model.contains("Compass") || model.contains("Meridian") || model.contains("Creta") || model.contains("Seltos") || model.contains("Venue") || model.contains("Kushaq") || model.contains("Taigun") || model.contains("Nexon") || model.contains("Punch") || model.contains("Astor") || model.contains("Gloster") -> "SUV"
+                        model.contains("Ertiga") || model.contains("Carens") || model.contains("Innova") || model.contains("Enjoy") || model.contains("Triber") -> "MPV"
+                        else -> "Hatch/Sedan"
+                    }
+                    val transmission = if (variantIndex == 2) "Automatic" else "Manual"
+                    partTemplates.forEachIndexed { partIndex, template ->
+                        val modelCode = model.replace("[^A-Za-z0-9]".toRegex(), "").uppercase().take(6)
+                        val variantCode = variant.take(1).uppercase()
+                        val partNumber = "$brand-$modelCode-$variantCode-${partIndex + 1}".replace(" ", "")
+                        rows += CatalogImportRow(
+                            brand = brand,
+                            model = model,
+                            variant = variant,
+                            yearStart = yearStart,
+                            yearEnd = yearEnd,
+                            fuelType = fuelType,
+                            engineCode = engineCode,
+                            bodyType = bodyType,
+                            transmission = transmission,
+                            partNumber = partNumber,
+                            partName = "${template.name} - $model",
+                            category = template.category,
+                            oemOrAftermarket = template.kind,
+                            supplier = if (template.kind == "OEM") "$brand Genuine Parts" else "India Aftermarket Network",
+                            mrp = template.baseMrp + (variantIndex * 55) + (modelIndex * 10),
+                            stock = template.stock + (variantIndex * 2),
+                            warrantyMonths = template.warrantyMonths,
+                            fitmentNotes = "$model $variant ($fuelType) fitment for India-market vehicles.",
+                            alternatePartNumbers = "$partNumber-A,$partNumber-B",
+                            hsnCode = template.hsnCode,
+                            gstRate = 18.0,
+                            imageUrl = "",
+                            syncSource = "Seeded Indian catalog"
+                        )
+                    }
+                }
+            }
+        }
+        return rows
+    }
+
+    private data class PartTemplate(
+        val name: String,
+        val category: String,
+        val kind: String,
+        val baseMrp: Double,
+        val stock: Int,
+        val warrantyMonths: Int,
+        val hsnCode: String
+    )
+}
+EOF
+
+mkdir -p 'app/src/main/java/com/arena/carpartsai/data'
+cat > 'app/src/main/java/com/arena/carpartsai/data/Models.kt' <<'EOF'
+package com.arena.carpartsai.data
+
+enum class CloudProvider { Gemini, OpenRouter }
+enum class JobStatus { Draft, InProgress, Done }
+enum class IdeaStatus { Built, Hook, Planned }
+
+data class Part(
+    val id: String,
+    val name: String,
+    val partNumber: String,
+    val brand: String,
+    val category: String,
+    val stock: Int,
+    val reorderLevel: Int,
+    val supplier: String,
+    val unitPrice: Double,
+    val monthlyDemand: Int,
+    val vehicleTags: List<String>,
+    val barcode: String = "",
+    val alternativeCodes: List<String> = emptyList(),
+    val description: String = "",
+    val warrantyMonths: Int = 0
+)
+
+data class ProductLookupResult(
+    val code: String,
+    val format: String,
+    val rawValue: String,
+    val payloadType: String = "text",
+    val sourceNote: String = "",
+    val localPart: Part? = null,
+    val remoteName: String = "",
+    val remoteBrand: String = "",
+    val remotePartNumber: String = "",
+    val remotePrice: Double? = null,
+    val remoteStock: Int? = null,
+    val remoteSupplier: String = "",
+    val remoteDescription: String = "",
+    val remoteUrl: String = "",
+    val parsedFields: Map<String, String> = emptyMap()
+)
+
+data class ScanHistoryItem(
+    val id: String,
+    val code: String,
+    val format: String,
+    val title: String,
+    val timestamp: String,
+    val note: String
+)
+
+data class InvoiceLine(
+    val rawText: String,
+    val detectedCode: String,
+    val description: String,
+    val quantity: Int,
+    val unitPrice: Double,
+    val matchedPartId: String? = null
+)
+
+data class Invoice(
+    val id: String,
+    val supplier: String,
+    val invoiceNumber: String,
+    val date: String,
+    val total: Double,
+    val source: String,
+    val lines: List<InvoiceLine>
+)
+
+data class ParsedInvoiceDraft(
+    val supplier: String = "",
+    val invoiceNumber: String = "",
+    val date: String = "",
+    val total: Double = 0.0,
+    val rawText: String = "",
+    val lines: List<InvoiceLine> = emptyList(),
+    val notes: List<String> = emptyList()
+)
+
+data class VehicleProfile(
+    val id: String,
+    val nickname: String,
+    val vin: String,
+    val registration: String,
+    val make: String,
+    val model: String,
+    val year: String,
+    val engine: String,
+    val notes: String = ""
+)
+
+data class ServiceJob(
+    val id: String,
+    val title: String,
+    val vehicleId: String,
+    val complaint: String,
+    val mechanic: String,
+    val status: JobStatus,
+    val suggestedPartNumbers: List<String> = emptyList(),
+    val notes: String = "",
+    val estimatedValue: Double = 0.0
+)
+
+data class Diagram(
+    val id: String,
+    val title: String,
+    val assembly: String,
+    val hotspots: List<String>,
+    val note: String
+)
+
+data class InsightCard(
+    val title: String,
+    val detail: String,
+    val severity: String
+)
+
+data class SupplierOffer(
+    val partNumber: String,
+    val supplier: String,
+    val price: Double
+)
+
+data class AiIdea(
+    val title: String,
+    val description: String,
+    val status: IdeaStatus
+)
+
+data class AppSettings(
+    val useOfflineAi: Boolean = true,
+    val useCloudFallback: Boolean = true,
+    val cloudProvider: CloudProvider = CloudProvider.Gemini,
+    val apiKey: String = "",
+    val cloudModel: String = "gemini-3.5-flash",
+    val productLookupUrl: String = "",
+    val productLookupApiKey: String = "",
+    val catalogSyncUrl: String = "",
+    val catalogSyncApiKey: String = ""
+)
+EOF
+
+mkdir -p 'app/src/main/java/com/arena/carpartsai/data'
+cat > 'app/src/main/java/com/arena/carpartsai/data/SampleData.kt' <<'EOF'
+package com.arena.carpartsai.data
+
+object SampleData {
+    val parts = listOf(
+        Part(
+            id = "P1",
+            name = "Front Brake Pad Set",
+            partNumber = "BPS-SW19-F",
+            brand = "Boswin",
+            category = "Brakes",
+            stock = 12,
+            reorderLevel = 6,
+            supplier = "Metro Auto Hub",
+            unitPrice = 1550.0,
+            monthlyDemand = 9,
+            vehicleTags = listOf("Swift 2019", "Swift Petrol", "Maruti"),
+            barcode = "890100000001",
+            alternativeCodes = listOf("SW19FPAD", "BP-SW-2019-F", "QR-SWIFT-BRAKE-01"),
+            description = "Low-noise ceramic compound for front axle.",
+            warrantyMonths = 6
+        ),
+        Part(
+            id = "P2",
+            name = "Oil Filter Diesel",
+            partNumber = "OF-INN-D2",
+            brand = "FilterMax",
+            category = "Filters",
+            stock = 4,
+            reorderLevel = 8,
+            supplier = "Prime Lubes & Parts",
+            unitPrice = 320.0,
+            monthlyDemand = 18,
+            vehicleTags = listOf("Innova 2.4", "Innova Diesel", "Toyota"),
+            barcode = "890100000002",
+            alternativeCodes = listOf("INNOVA-OIL-D", "OFD24", "QR-INNOVA-OIL-02"),
+            description = "Spin-on filter for diesel engines.",
+            warrantyMonths = 3
+        ),
+        Part(
+            id = "P3",
+            name = "Clutch Plate Kit",
+            partNumber = "CP-HY-EON",
+            brand = "DriveSure",
+            category = "Transmission",
+            stock = 2,
+            reorderLevel = 4,
+            supplier = "Metro Auto Hub",
+            unitPrice = 2850.0,
+            monthlyDemand = 3,
+            vehicleTags = listOf("Hyundai Eon", "Hyundai Petrol"),
+            barcode = "890100000003",
+            alternativeCodes = listOf("HYEONCLUTCH", "CP-EON"),
+            description = "Pressure plate + clutch disc kit.",
+            warrantyMonths = 12
+        ),
+        Part(
+            id = "P4",
+            name = "Spark Plug Set",
+            partNumber = "SP-KTM-4",
+            brand = "Ignix",
+            category = "Ignition",
+            stock = 40,
+            reorderLevel = 12,
+            supplier = "Spark Central",
+            unitPrice = 640.0,
+            monthlyDemand = 4,
+            vehicleTags = listOf("KTM 390", "Motorcycle"),
+            barcode = "890100000004",
+            description = "Iridium set for performance engines.",
+            warrantyMonths = 0
+        ),
+        Part(
+            id = "P5",
+            name = "Rear Brake Shoe",
+            partNumber = "BS-SW19-R",
+            brand = "Boswin",
+            category = "Brakes",
+            stock = 15,
+            reorderLevel = 5,
+            supplier = "Metro Auto Hub",
+            unitPrice = 990.0,
+            monthlyDemand = 5,
+            vehicleTags = listOf("Swift 2019", "Maruti"),
+            barcode = "890100000005",
+            description = "Rear brake shoe replacement set.",
+            warrantyMonths = 6
+        ),
+        Part(
+            id = "P6",
+            name = "Front Brake Pad Set",
+            partNumber = "BP-SW-2019-F",
+            brand = "Boswin",
+            category = "Brakes",
+            stock = 3,
+            reorderLevel = 5,
+            supplier = "Alternate Trade Links",
+            unitPrice = 1490.0,
+            monthlyDemand = 9,
+            vehicleTags = listOf("Swift 2019", "Maruti"),
+            barcode = "890100000006",
+            description = "Possible duplicate code variant for same brake pad.",
+            warrantyMonths = 6
+        )
+    )
+
+    val vehicles = listOf(
+        VehicleProfile(
+            id = "V1",
+            nickname = "Sharma Garage Swift",
+            vin = "MA3EJKD1S00123456",
+            registration = "UP32AB1234",
+            make = "Maruti",
+            model = "Swift",
+            year = "2019",
+            engine = "1.2 Petrol",
+            notes = "Regular service customer"
+        ),
+        VehicleProfile(
+            id = "V2",
+            nickname = "Taxi Innova",
+            vin = "MBJ11A1234K567890",
+            registration = "DL1RT8890",
+            make = "Toyota",
+            model = "Innova",
+            year = "2021",
+            engine = "2.4 Diesel",
+            notes = "Fleet vehicle"
+        )
+    )
+
+    val jobs = listOf(
+        ServiceJob(
+            id = "J1",
+            title = "Front brake service",
+            vehicleId = "V1",
+            complaint = "Braking noise and vibration",
+            mechanic = "Aman",
+            status = JobStatus.InProgress,
+            suggestedPartNumbers = listOf("BPS-SW19-F", "BS-SW19-R"),
+            notes = "Inspect disc wear before delivery",
+            estimatedValue = 3400.0
+        ),
+        ServiceJob(
+            id = "J2",
+            title = "Periodic diesel service",
+            vehicleId = "V2",
+            complaint = "Engine oil service and filters",
+            mechanic = "Rizwan",
+            status = JobStatus.Draft,
+            suggestedPartNumbers = listOf("OF-INN-D2"),
+            notes = "Customer asked for fuel filter check too",
+            estimatedValue = 2200.0
+        )
+    )
+
+    val diagrams = listOf(
+        Diagram(
+            id = "D1",
+            title = "Swift Front Brake Assembly",
+            assembly = "Brake assembly",
+            hotspots = listOf("Pad", "Shim", "Caliper pin", "Disc"),
+            note = "Use this screen for exploded diagram references and fitment walk-throughs."
+        ),
+        Diagram(
+            id = "D2",
+            title = "Innova Filter Stack",
+            assembly = "Engine service",
+            hotspots = listOf("Oil filter", "Air filter", "Fuel filter"),
+            note = "Supports service-job hub with part kit suggestions."
+        )
+    )
+
+    val offers = listOf(
+        SupplierOffer("BPS-SW19-F", "Metro Auto Hub", 1550.0),
+        SupplierOffer("BPS-SW19-F", "Alternate Trade Links", 1490.0),
+        SupplierOffer("OF-INN-D2", "Prime Lubes & Parts", 320.0),
+        SupplierOffer("OF-INN-D2", "FleetCare Distributors", 345.0),
+        SupplierOffer("CP-HY-EON", "Metro Auto Hub", 2850.0),
+        SupplierOffer("CP-HY-EON", "Clutch World", 2990.0)
+    )
+
+    val ideas = listOf(
+        AiIdea("QR + barcode scanner", "Scan product QR or barcode and fetch local/remote details.", IdeaStatus.Built),
+        AiIdea("Barcode + OCR hybrid scanner", "Search by barcode and also read printed text from part labels.", IdeaStatus.Built),
+        AiIdea("WhatsApp invoice import", "Paste invoice text shared from chat and parse into structured fields.", IdeaStatus.Built),
+        AiIdea("Voice search", "Use speech-to-search for parts and stock lookups.", IdeaStatus.Built),
+        AiIdea("Multi-language descriptions", "Normalize local-language item text into searchable English records.", IdeaStatus.Built),
+        AiIdea("Service job templates", "Reusable jobs with prefilled parts and notes.", IdeaStatus.Built),
+        AiIdea("Supplier price comparison", "Show cheapest supplier and price spread per part.", IdeaStatus.Built),
+        AiIdea("Counterfeit warning flags", "Alert when suspiciously low-priced duplicate part codes appear.", IdeaStatus.Built),
+        AiIdea("Auto quotation generator", "Create a quick customer quote from suggested parts.", IdeaStatus.Built),
+        AiIdea("Pending delivery reminders", "Reorder and low-stock alerts on dashboard.", IdeaStatus.Built),
+        AiIdea("Warranty tracker", "Store warranty period with part and service usage.", IdeaStatus.Built),
+        AiIdea("Dead stock alerts", "Highlight overstocked or slow-moving items.", IdeaStatus.Built),
+        AiIdea("Related parts suggestions", "Offer bundles like brake pad + brake shoe + cleaner.", IdeaStatus.Built),
+        AiIdea("Camera OCR with ML Kit", "Pick an image and extract invoice text offline.", IdeaStatus.Built),
+        AiIdea("Cloud AI fallback", "Optional Gemini or OpenRouter integration when internet is available.", IdeaStatus.Hook),
+        AiIdea("Remote product lookup API", "Call supplier catalog API after scan when item is not in local inventory.", IdeaStatus.Hook),
+        AiIdea("PDF ingestion pipeline", "UI space reserved; add PdfRenderer or PDF parser next.", IdeaStatus.Planned)
+    )
+}
+EOF
+
+mkdir -p 'app/src/main/java/com/arena/carpartsai/ui'
+cat > 'app/src/main/java/com/arena/carpartsai/ui/AppUi.kt' <<'EOF'
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
+package com.arena.carpartsai.ui
+
+import android.content.Intent
+import android.net.Uri
+import android.speech.RecognizerIntent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.weight
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ScrollableTabRow
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Tab
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.arena.carpartsai.MainViewModel
+import com.arena.carpartsai.ai.AiToolkit
+import com.arena.carpartsai.ai.BarcodeEngine
+import com.arena.carpartsai.ai.OcrEngine
+import com.arena.carpartsai.data.CloudProvider
+import com.arena.carpartsai.data.Diagram
+import com.arena.carpartsai.data.IdeaStatus
+import com.arena.carpartsai.data.Part
+import com.arena.carpartsai.data.ProductLookupResult
+import com.arena.carpartsai.data.ScanHistoryItem
+import com.arena.carpartsai.data.ServiceJob
+import com.arena.carpartsai.data.VehicleProfile
+import java.util.Locale
+
+@Composable
+fun CarPartsInventoryApp(viewModel: MainViewModel = viewModel()) {
+    val tabs = listOf(
+        "Dashboard",
+        "Inventory",
+        "Scanner",
+        "Assistant",
+        "Garage",
+        "Jobs",
+        "Catalog",
+        "Insights",
+        "Settings"
+    )
+    val selectedTab = viewModel.selectedTab
+
+    Scaffold(
+        topBar = {
+            Column {
+                TopAppBar(
+                    title = {
+                        Column {
+                            Text("Car Parts AI Inventory")
+                            Text(
+                                "Inventory, QR/barcode scan, OCR, jobs, and optional cloud fallback",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainer
+                    )
+                )
+                ScrollableTabRow(selectedTabIndex = selectedTab) {
+                    tabs.forEachIndexed { index, title ->
+                        Tab(selected = selectedTab == index, onClick = { viewModel.selectedTab = index }, text = { Text(title) })
+                    }
+                }
+            }
+        }
+    ) { padding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+        ) {
+            when (selectedTab) {
+                0 -> DashboardScreen(viewModel)
+                1 -> InventoryScreen(viewModel)
+                2 -> ScannerScreen(viewModel)
+                3 -> AssistantScreen(viewModel)
+                4 -> GarageScreen(viewModel)
+                5 -> JobsScreen(viewModel)
+                6 -> CatalogScreen(viewModel)
+                7 -> InsightsScreen(viewModel)
+                else -> SettingsScreen(viewModel)
+            }
+        }
+    }
+}
+
+@Composable
+private fun DashboardScreen(viewModel: MainViewModel) {
+    val insights = AiToolkit.stockInsights(viewModel.parts)
+    ScreenColumn {
+        PremiumOverviewBanner()
+        Spacer(Modifier.height(12.dp))
+        InventoryCatalogSplitCard()
+        Spacer(Modifier.height(12.dp))
+        Text("Operations snapshot", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+            StatCard("Parts", viewModel.parts.size.toString(), Modifier.weight(1f))
+            StatCard("Low stock", viewModel.lowStockParts().size.toString(), Modifier.weight(1f))
+            StatCard("Scans", viewModel.scanHistory.size.toString(), Modifier.weight(1f))
+        }
+        Spacer(Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+            StatCard("Open jobs", viewModel.jobs.count { it.status != com.arena.carpartsai.data.JobStatus.Done }.toString(), Modifier.weight(1f))
+            StatCard("Invoices", viewModel.invoices.size.toString(), Modifier.weight(1f))
+            StatCard("Vehicles", viewModel.vehicles.size.toString(), Modifier.weight(1f))
+        }
+        Spacer(Modifier.height(16.dp))
+        SectionTitle("Low stock & reorder reminders")
+        viewModel.lowStockParts().forEach {
+            InventoryMiniCard(it, highlight = true)
+            Spacer(Modifier.height(8.dp))
+        }
+        Spacer(Modifier.height(8.dp))
+        SectionTitle("Inventory intelligence")
+        insights.forEach { InsightRow(it.title, it.detail, it.severity) }
+        Spacer(Modifier.height(8.dp))
+        SectionTitle("Latest scans")
+        if (viewModel.scanHistory.isEmpty()) {
+            EmptyHint("Scan a QR or barcode in the Scanner tab.")
+        } else {
+            viewModel.scanHistory.take(4).forEach {
+                ScanHistoryCard(it)
+                Spacer(Modifier.height(8.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun InventoryScreen(viewModel: MainViewModel) {
+    val context = LocalContext.current
+    val voiceLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val spoken = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+        if (!spoken.isNullOrBlank()) viewModel.query = spoken
+    }
+
+    var name by remember { mutableStateOf("") }
+    var partNo by remember { mutableStateOf("") }
+    var brand by remember { mutableStateOf("") }
+    var category by remember { mutableStateOf("") }
+    var stock by remember { mutableStateOf("") }
+    var reorder by remember { mutableStateOf("") }
+    var supplier by remember { mutableStateOf("") }
+    var price by remember { mutableStateOf("") }
+    var vehicles by remember { mutableStateOf("") }
+    var barcode by remember { mutableStateOf("") }
+    var description by remember { mutableStateOf("") }
+    var warranty by remember { mutableStateOf("") }
+    val results = viewModel.searchResults()
+
+    ScreenColumn {
+        Text("Inventory & natural search", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                value = viewModel.query,
+                onValueChange = { viewModel.query = it },
+                modifier = Modifier.weight(1f),
+                label = { Text("Search by name, vehicle, part code, or barcode") }
+            )
+            Button(onClick = {
+                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
+                }
+                voiceLauncher.launch(intent)
+            }) { Text("Voice") }
+        }
+        Spacer(Modifier.height(8.dp))
+        Text("Examples: front brake pad for Swift 2019, 890100000002, OF-INN-D2", style = MaterialTheme.typography.bodySmall)
+        Spacer(Modifier.height(16.dp))
+        SectionTitle("Add or normalize a part")
+        LabeledField("Part name", name) { name = it }
+        LabeledField("Part number", partNo) { partNo = it }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            LabeledField("Brand", brand, Modifier.weight(1f)) { brand = it }
+            LabeledField("Category", category, Modifier.weight(1f)) { category = it }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            LabeledField("Stock", stock, Modifier.weight(1f)) { stock = it }
+            LabeledField("Reorder level", reorder, Modifier.weight(1f)) { reorder = it }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            LabeledField("Supplier", supplier, Modifier.weight(1f)) { supplier = it }
+            LabeledField("Unit price", price, Modifier.weight(1f)) { price = it }
+        }
+        LabeledField("Vehicle tags (comma separated)", vehicles) { vehicles = it }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            LabeledField("Barcode / QR value", barcode, Modifier.weight(1f)) { barcode = it }
+            LabeledField("Warranty months", warranty, Modifier.weight(1f)) { warranty = it }
+        }
+        LabeledField("Description", description, minLines = 2) { description = it }
+        Button(onClick = {
+            viewModel.addPart(name, partNo, brand, category, stock, reorder, supplier, price, vehicles, barcode, description, warranty)
+            name = ""
+            partNo = ""
+            brand = ""
+            category = ""
+            stock = ""
+            reorder = ""
+            supplier = ""
+            price = ""
+            vehicles = ""
+            barcode = ""
+            description = ""
+            warranty = ""
+        }) { Text("Save part") }
+        Spacer(Modifier.height(16.dp))
+        SectionTitle("Search results")
+        if (results.isEmpty()) {
+            EmptyHint("No items found.")
+        } else {
+            results.forEach {
+                InventoryFullCard(it, AiToolkit.suggestRelatedParts(it, viewModel.parts))
+                Spacer(Modifier.height(8.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScannerScreen(viewModel: MainViewModel) {
+    val context = LocalContext.current
+    var manualText by remember { mutableStateOf("") }
+    var scanMode by remember { mutableStateOf("Inventory") }
+
+    val captureCodeLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicturePreview()) { bitmap ->
+        if (bitmap != null) {
+            BarcodeEngine.scanBitmap(
+                bitmap = bitmap,
+                onSuccess = { value, format -> viewModel.onCodeDetected(value, format) },
+                onError = { viewModel.remoteLookupMessage = it }
+            )
+        }
+    }
+    val pickCodeImageLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            BarcodeEngine.scanUri(
+                context = context,
+                uri = uri,
+                onSuccess = { value, format -> viewModel.onCodeDetected(value, format) },
+                onError = { viewModel.remoteLookupMessage = it }
+            )
+        }
+    }
+    val pickInvoiceImageLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            OcrEngine.recognizeText(
+                context = context,
+                uri = uri,
+                onSuccess = { viewModel.onOcrTextReceived(it) },
+                onError = { viewModel.scannedText = it }
+            )
+        }
+    }
+
+    LaunchedEffect(viewModel.scannedText) {
+        if (viewModel.scannedText.isNotBlank()) manualText = viewModel.scannedText
+    }
+
+    ScreenColumn {
+        Text("QR / barcode scan + invoice OCR", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(12.dp))
+        LiveCameraScannerPanel(
+            title = "Live smart scanner",
+            subtitle = "Continuous CameraX scanner for fast workshop use. Inventory and catalogue workflows are separated below.",
+            onCodeDetected = { value, format ->
+                viewModel.onCodeDetected(value, format)
+                if (scanMode == "Catalogue") {
+                    viewModel.sendCurrentScanToCatalog()
+                }
+            }
+        )
+        Spacer(Modifier.height(12.dp))
+        SectionTitle("Product scan workflow")
+        Text(
+            "Scan product QR or barcode, fetch local inventory details first, or send the code into the catalogue search workspace.",
+            style = MaterialTheme.typography.bodySmall
+        )
+        Spacer(Modifier.height(8.dp))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(selected = scanMode == "Inventory", onClick = { scanMode = "Inventory" }, label = { Text("Inventory mode") })
+            FilterChip(selected = scanMode == "Catalogue", onClick = { scanMode = "Catalogue" }, label = { Text("Catalogue mode") })
+        }
+        Spacer(Modifier.height(8.dp))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { captureCodeLauncher.launch(null) }) { Text("Capture code") }
+            OutlinedButton(onClick = { pickCodeImageLauncher.launch("image/*") }) { Text("Pick code image") }
+            OutlinedButton(onClick = { viewModel.lookupScannedCodeOnline() }) { Text(if (viewModel.remoteLookupBusy) "Looking up..." else "Remote lookup") }
+            OutlinedButton(onClick = { viewModel.sendCurrentScanToCatalog() }) { Text("Send to catalogue") }
+        }
+        Spacer(Modifier.height(8.dp))
+        EmptyHint(viewModel.remoteLookupMessage)
+        Spacer(Modifier.height(16.dp))
+        SectionTitle("Current scan result")
+        ScanResultCard(viewModel)
+        Spacer(Modifier.height(16.dp))
+        SectionTitle("Scan history")
+        if (viewModel.scanHistory.isEmpty()) {
+            EmptyHint("No scans yet.")
+        } else {
+            viewModel.scanHistory.take(8).forEach {
+                ScanHistoryCard(it)
+                Spacer(Modifier.height(8.dp))
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        SectionTitle("Invoice and bill OCR")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { pickInvoiceImageLauncher.launch("image/*") }) { Text("Pick invoice image") }
+            OutlinedButton(onClick = { viewModel.onOcrTextReceived(manualText) }) { Text("Parse text") }
+            OutlinedButton(onClick = { viewModel.saveParsedInvoice("OCR / manual") }) { Text("Save invoice") }
+        }
+        Spacer(Modifier.height(8.dp))
+        LabeledField(
+            label = "OCR or pasted invoice text",
+            value = manualText,
+            onValueChange = { manualText = it },
+            minLines = 8
+        )
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Supplier: ${viewModel.invoiceDraft.supplier.ifBlank { "Not found" }}")
+                Text("Invoice no: ${viewModel.invoiceDraft.invoiceNumber.ifBlank { "Not found" }}")
+                Text("Date: ${viewModel.invoiceDraft.date.ifBlank { "Not found" }}")
+                Text("Total: ₹${viewModel.invoiceDraft.total}")
+                if (viewModel.invoiceDraft.notes.isNotEmpty()) {
+                    Text("Parser notes", fontWeight = FontWeight.SemiBold)
+                    viewModel.invoiceDraft.notes.forEach { Text("• $it") }
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        if (viewModel.invoiceDraft.lines.isEmpty()) {
+            EmptyHint("No invoice lines parsed yet.")
+        } else {
+            viewModel.invoiceDraft.lines.forEach { line ->
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp)) {
+                        Text(line.detectedCode, fontWeight = FontWeight.SemiBold)
+                        Text(line.description)
+                        Text("Qty ${line.quantity} • ₹${line.unitPrice} • matched: ${line.matchedPartId ?: "new part"}")
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScanResultCard(viewModel: MainViewModel) {
+    val context = LocalContext.current
+    val result = viewModel.scanResult
+    if (result == null) {
+        EmptyHint("Scan a product code to view details, supplier compare, duplicate check, and inventory actions.")
+        return
+    }
+    val localPart = result.localPart
+    val title = localPart?.name ?: result.remoteName.ifBlank { result.remotePartNumber.ifBlank { result.code } }
+    val partNumber = localPart?.partNumber ?: result.remotePartNumber.ifBlank { result.code }
+    val brand = localPart?.brand ?: result.remoteBrand
+    val stock = localPart?.stock?.toString() ?: result.remoteStock?.toString().orEmpty()
+    val price = localPart?.unitPrice?.toString() ?: result.remotePrice?.toString().orEmpty()
+    val description = localPart?.description ?: result.remoteDescription
+    val relatedParts = viewModel.relatedPartsForScan()
+    val supplierCards = viewModel.supplierCardsForScan()
+    val duplicates = viewModel.duplicateWarningsForScan()
+    val linkedJobs = viewModel.linkedJobsForScan()
+
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Text("Code: ${result.code} • ${result.format}")
+            Text("Payload: ${result.payloadType} • ${result.sourceNote}")
+            if (brand.isNotBlank()) Text("Brand: $brand")
+            Text("Part number: $partNumber")
+            if (stock.isNotBlank()) Text("Stock: $stock")
+            if (price.isNotBlank()) Text("Price: ₹$price")
+            if (description.isNotBlank()) Text(description)
+            if (result.parsedFields.isNotEmpty()) {
+                Text("QR fields", fontWeight = FontWeight.SemiBold)
+                result.parsedFields.forEach { (key, value) ->
+                    Text("• $key: $value")
+                }
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (localPart != null) {
+                    Button(onClick = { viewModel.addOneUnitFromScan() }) { Text("Add stock +1") }
+                    OutlinedButton(onClick = { viewModel.sellOneUnitFromScan() }) { Text("Sell -1") }
+                    OutlinedButton(onClick = { viewModel.createInvoiceLineFromScan() }) { Text("Create invoice line") }
+                }
+                if (localPart == null && (result.remoteName.isNotBlank() || result.parsedFields["name"]?.isNotBlank() == true)) {
+                    Button(onClick = { viewModel.importRemoteScanAsPart() }) { Text("Import as new part") }
+                }
+                OutlinedButton(onClick = { viewModel.sendCurrentScanToCatalog() }) { Text("Search in catalogue") }
+                val openUrl = result.remoteUrl.ifBlank { if (result.payloadType == "url") result.code else "" }
+                if (openUrl.isNotBlank()) {
+                    OutlinedButton(onClick = {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(openUrl)))
+                    }) { Text("Open QR URL") }
+                }
+            }
+
+            if (relatedParts.isNotEmpty()) {
+                Text("Related parts", fontWeight = FontWeight.SemiBold)
+                relatedParts.forEach { Text("• ${it.name} (${it.partNumber})") }
+            }
+            if (supplierCards.isNotEmpty()) {
+                Text("Supplier comparison", fontWeight = FontWeight.SemiBold)
+                supplierCards.forEach { Text("• ${it.detail}") }
+            }
+            if (duplicates.isNotEmpty()) {
+                Text("Duplicate warnings", fontWeight = FontWeight.SemiBold)
+                duplicates.forEach { Text("• ${it.first.partNumber} looks close to ${it.second.partNumber}") }
+            }
+            if (linkedJobs.isNotEmpty()) {
+                Text("Linked service jobs", fontWeight = FontWeight.SemiBold)
+                linkedJobs.forEach { Text("• ${it.title} (${it.status})") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AssistantScreen(viewModel: MainViewModel) {
+    ScreenColumn {
+        Text("Parts copilot", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(12.dp))
+        LabeledField("Ask inventory assistant", viewModel.assistantPrompt, minLines = 4) {
+            viewModel.assistantPrompt = it
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(
+                "Show low stock items",
+                "Find brake pad for Swift 2019",
+                "How do scans work?",
+                "Decode VIN MA3EJKD1S00123456",
+                "Summarize open jobs"
+            ).forEach { prompt ->
+                FilterChip(
+                    selected = false,
+                    onClick = {
+                        viewModel.assistantPrompt = prompt
+                        viewModel.askOfflineAssistant(prompt)
+                    },
+                    label = { Text(prompt) }
+                )
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { viewModel.askOfflineAssistant(viewModel.assistantPrompt) }) { Text("Run offline AI") }
+            OutlinedButton(onClick = { viewModel.askCloudAssistant() }) { Text(if (viewModel.cloudBusy) "Cloud busy..." else "Use cloud fallback") }
+        }
+        Spacer(Modifier.height(16.dp))
+        SectionTitle("Offline AI reply")
+        Card(modifier = Modifier.fillMaxWidth()) { Text(viewModel.assistantReply, modifier = Modifier.padding(16.dp)) }
+        Spacer(Modifier.height(16.dp))
+        SectionTitle("Optional cloud reply")
+        Card(modifier = Modifier.fillMaxWidth()) { Text(viewModel.cloudReply, modifier = Modifier.padding(16.dp)) }
+    }
+}
+
+@Composable
+private fun GarageScreen(viewModel: MainViewModel) {
+    var vin by remember { mutableStateOf("") }
+    var registration by remember { mutableStateOf("") }
+    var nickname by remember { mutableStateOf("") }
+
+    ScreenColumn {
+        Text("Garage, VIN, and saved vehicle memory", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(12.dp))
+        LabeledField("VIN", vin) { vin = it.uppercase(Locale.getDefault()) }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            LabeledField("Registration", registration, Modifier.weight(1f)) { registration = it }
+            LabeledField("Nickname", nickname, Modifier.weight(1f)) { nickname = it }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { viewModel.addVehicle(vin, registration, nickname) }) { Text("Save vehicle") }
+            OutlinedButton(onClick = { if (vin.isNotBlank()) nickname = AiToolkit.decodeVin(vin) }) { Text("Decode VIN") }
+        }
+        Spacer(Modifier.height(16.dp))
+        viewModel.vehicles.forEach {
+            VehicleCard(it, viewModel.parts)
+            Spacer(Modifier.height(8.dp))
+        }
+    }
+}
+
+@Composable
+private fun JobsScreen(viewModel: MainViewModel) {
+    var title by remember { mutableStateOf("") }
+    var complaint by remember { mutableStateOf("") }
+    var mechanic by remember { mutableStateOf("") }
+    var selectedVehicleId by remember { mutableStateOf(viewModel.vehicles.firstOrNull()?.id.orEmpty()) }
+
+    ScreenColumn {
+        Text("Service job hub", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(12.dp))
+        LabeledField("Job title", title) { title = it }
+        LabeledField("Complaint / customer note", complaint, minLines = 3) { complaint = it }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            LabeledField("Mechanic", mechanic, Modifier.weight(1f)) { mechanic = it }
+            LabeledField("Vehicle id", selectedVehicleId, Modifier.weight(1f)) { selectedVehicleId = it }
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            viewModel.vehicles.forEach { vehicle ->
+                FilterChip(selected = selectedVehicleId == vehicle.id, onClick = { selectedVehicleId = vehicle.id }, label = { Text(vehicle.nickname) })
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Button(onClick = { viewModel.addJob(title, selectedVehicleId, complaint, mechanic) }) { Text("Create job") }
+        Spacer(Modifier.height(16.dp))
+        viewModel.jobs.forEach { job ->
+            JobCard(job, viewModel.vehicles.firstOrNull { it.id == job.vehicleId }, viewModel.parts, onDone = { viewModel.markJobDone(job.id) })
+            Spacer(Modifier.height(8.dp))
+        }
+    }
+}
+
+@Composable
+private fun CatalogScreen(viewModel: MainViewModel) {
+    ScreenColumn {
+        Text("Catalog ingestion, sync, and exploded diagrams", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(12.dp))
+        FeatureLine("Pre-compiled local catalog asset", IdeaStatus.Built)
+        FeatureLine("Offline Room catalog database", IdeaStatus.Built)
+        FeatureLine("Massive CSV / JSON import pipeline", IdeaStatus.Built)
+        FeatureLine("REST / online catalog sync hook", IdeaStatus.Hook)
+        FeatureLine("JSON streaming ingestion path", IdeaStatus.Hook)
+        FeatureLine("Visual exploded assembly diagrams", IdeaStatus.Built)
+        Spacer(Modifier.height(16.dp))
+        CatalogSearchPanel(prefillQuery = viewModel.catalogSearchSeed)
+        Spacer(Modifier.height(16.dp))
+        CatalogInfrastructurePanel(viewModel)
+        Spacer(Modifier.height(16.dp))
+        SectionTitle("Exploded diagram references")
+        viewModel.diagrams.forEach {
+            DiagramCard(it)
+            Spacer(Modifier.height(8.dp))
+        }
+    }
+}
+
+@Composable
+private fun InsightsScreen(viewModel: MainViewModel) {
+    val stock = AiToolkit.stockInsights(viewModel.parts)
+    val duplicates = AiToolkit.detectDuplicates(viewModel.parts)
+    val supplierCards = AiToolkit.compareSupplierOffers(viewModel.offers)
+    val warningCards = AiToolkit.counterfeitWarnings(viewModel.parts, viewModel.offers)
+
+    ScreenColumn {
+        Text("Analytics, duplicates, and supplier comparison", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(12.dp))
+        SectionTitle("Stock insights")
+        stock.forEach { InsightRow(it.title, it.detail, it.severity) }
+        Spacer(Modifier.height(8.dp))
+        SectionTitle("Duplicate cleaner")
+        if (duplicates.isEmpty()) {
+            EmptyHint("No duplicate part families detected.")
+        } else {
+            duplicates.forEach { (left, right) ->
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp)) {
+                        Text("${left.partNumber} ⇄ ${right.partNumber}", fontWeight = FontWeight.SemiBold)
+                        Text("${left.name} / ${right.name}")
+                        Text("Review spelling, code formatting, and supplier origin.")
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        SectionTitle("Supplier price comparison")
+        supplierCards.forEach { InsightRow(it.title, it.detail, it.severity) }
+        Spacer(Modifier.height(8.dp))
+        SectionTitle("Counterfeit warnings")
+        warningCards.forEach { InsightRow(it.title, it.detail, it.severity) }
+    }
+}
+
+@Composable
+private fun SettingsScreen(viewModel: MainViewModel) {
+    var apiKey by remember { mutableStateOf(viewModel.settings.apiKey) }
+    var model by remember { mutableStateOf(viewModel.settings.cloudModel) }
+    var lookupUrl by remember { mutableStateOf(viewModel.settings.productLookupUrl) }
+    var lookupKey by remember { mutableStateOf(viewModel.settings.productLookupApiKey) }
+    var catalogUrl by remember { mutableStateOf(viewModel.settings.catal

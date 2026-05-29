@@ -1,0 +1,1408 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+PROJECT_DIR="CarPartsAIInventory"
+mkdir -p "$PROJECT_DIR"
+cd "$PROJECT_DIR"
+
+cat > '.gitignore' <<'EOF'
+*.iml
+.gradle/
+local.properties
+.idea/
+captures/
+.externalNativeBuild/
+.cxx/
+build/
+**/build/
+*.apk
+*.aab
+EOF
+
+cat > 'CATALOG_IMPORT_GUIDE.md' <<'EOF'
+# Massive Indian Catalog Import Guide
+
+This project now includes a **Room-based offline catalog architecture** designed for a large Indian passenger-car spare-parts catalog.
+
+## What is built
+
+- Brand master table
+- Vehicle master table
+- Part master table
+- Part full-text search (FTS4) table
+- Fitment mapping table
+- Sync/import event log table
+- CSV import pipeline
+- JSON import pipeline
+- Sample Indian seed catalog generator
+- Sync-capable endpoint flow
+- Paged search results for large catalogs
+- Vehicle-fitment filter UI
+
+## Supported import fields
+
+### Core fields
+- brand
+- model
+- variant
+- yearStart
+- yearEnd
+- fuelType
+- engineCode
+- bodyType
+- transmission
+- partNumber
+- partName
+- category
+- oemOrAftermarket
+- supplier
+- mrp
+- stock
+- warrantyMonths
+- fitmentNotes
+- alternatePartNumbers
+- hsnCode
+- gstRate
+- imageUrl
+- syncSource
+
+## Included templates
+
+Inside `app/src/main/assets/catalog_templates/`:
+
+- `indian_spares_catalog_template.csv`
+- `indian_vehicle_catalog_template.csv`
+- `seed_catalog_manifest.json`
+
+## In-app flow
+
+Open the **Catalog** tab.
+
+You can:
+- seed a sample Indian catalog
+- import a CSV file
+- import a JSON file
+- test sync readiness or call a live endpoint
+- clear the offline catalog
+- search catalog with FTS
+- filter by make/model/fuel/category
+- browse paged results
+
+## Current goal of Option B + Phase C
+
+This stage is **catalog-ready architecture + advanced search UI**, not proprietary data bundling.
+
+That means:
+- the app is now ready for massive import
+- the schema is designed for scale
+- paging and search are ready
+- sync logging is ready
+- later you can connect supplier APIs or licensed data feeds
+
+## Best next step
+
+When you get access to real source data, use one of these:
+
+1. Licensed API catalog
+2. Supplier CSV/Excel export
+3. Internal ERP export
+4. Normalized JSON feed
+
+## Recommended next upgrade
+
+- image-rich product media cache
+- WorkManager background sync
+- delta sync / update strategy
+- Room FTS ranking refinements
+- supersession graph and alternates explorer
+- diagram + image viewer for OEM assemblies
+EOF
+
+cat > 'FINAL_STABILIZATION_REPORT.md' <<'EOF'
+# Final Stabilization Report
+
+## What was stabilized in this pass
+
+- Added **Live CameraX continuous scanner** for professional workshop scanning
+- Improved scanner workflow with **Inventory mode** and **Catalogue mode**
+- Added automatic **scan-to-catalog handoff**
+- Improved visual separation between **Local Inventory** and **Master Catalogue**
+- Added richer theme and better visual hierarchy
+- Added image-ready catalog result cards with **Coil** support
+- Centralized top-level tab state inside `MainViewModel` for cleaner navigation flow
+- Kept offline import, FTS search, paging, and sync-ready catalog architecture intact
+
+## Current practical status
+
+### Strong prototype / advanced starter
+The app is now a stronger development build for Android Studio with:
+- inventory workflow
+- live scanning workflow
+- invoice OCR workflow
+- catalog import workflow
+- FTS search workflow
+- clearer UX separation
+
+### Still recommended before production release
+- build and run inside Android Studio on real device
+- test CameraX lifecycle on multiple phones
+- test Room migrations after future schema changes
+- test remote endpoint responses with real supplier data
+- replace placeholders with actual images/diagrams
+- do release build checks and Play Store prep
+
+## Suggested next release-hardening pass
+
+1. compile verification on local Android Studio
+2. real device QA
+3. crash/error handling polish
+4. navigation animation polish
+5. WorkManager sync jobs
+6. image cache and diagram viewer
+EOF
+
+cat > 'IMPLEMENTATION_STATUS.md' <<'EOF'
+# Implementation Status
+
+## Built now
+
+- Release build-type and network hardening
+- Network security config and cleartext disabled
+- Debug StrictMode via application class
+- Premium refreshed UI theme and visual dashboard/catalog cards
+- Clear separation between **Local Inventory** and **Master Catalogue** workflows
+- Dashboard with stock, scan, job, invoice, and vehicle snapshot
+- Inventory screen with natural search
+- Voice search trigger
+- QR + barcode scan using ML Kit barcode scanning
+- **Live CameraX continuous scanner panel**
+- Scanner workflow switch for **Inventory mode** and **Catalogue mode**
+- Local product lookup from scanned code
+- Remote product lookup hook from scanned code
+- Scan history list
+- Add stock / sell / create invoice line actions from scanned product
+- Import remote lookup result as a new part
+- OCR image import via ML Kit
+- Manual / WhatsApp invoice paste
+- Offline invoice parser
+- Save parsed invoice into stock
+- Offline assistant replies
+- Optional cloud AI connector hooks
+- VIN helper
+- Persistent in-memory garage list
+- Service jobs and quote generation
+- Supplier comparison insights
+- Duplicate part detection
+- Counterfeit warning heuristics
+- Dead stock and low stock insights
+- Warranty fields
+- Exploded diagram module placeholder
+- Room-based offline catalog database
+- Brand / vehicle / part / fitment schema
+- Catalog sync-event logging
+- CSV importer for large catalog files
+- JSON importer for large catalog files
+- Sample Indian seed catalog generator
+- Catalog sync-ready settings and basic endpoint sync flow
+- Phase C: Room FTS search index
+- Phase C: paged catalog browsing with Paging 3
+- Phase C: vehicle-fitment filter UI
+- Phase C: premium catalog search cards and hero graphics
+- **Image-ready catalog cards with Coil support**
+
+## Hook / starter implementations
+
+- Gemini cloud call
+- OpenRouter cloud call
+- Remote product lookup endpoint integration
+- REST catalog sync concept
+- JSON streaming ingestion concept
+- Catalog endpoint sync readiness
+
+## Planned next if you want another pass
+
+- shared element transitions and advanced motion polish
+- PDF text extraction
+- Real diagram image assets
+- Authentication and sync backend
+- Full offline model bundle with MediaPipe / Gemma
+- WorkManager scheduled sync for suppliers
+- Delta sync / conflict rules / supersession chains
+- true image-rich product gallery and diagram browser
+- offline cached thumbnails and image zoom viewer
+
+## Why some items are marked as hooks
+
+A few features need one of these to become fully production ready:
+- your real supplier catalog or licensed API
+- your real sync endpoint and API keys
+- PDF libraries
+- camera testing on a real device
+- database migration and app-specific business rules
+EOF
+
+cat > 'README.md' <<'EOF'
+# Car Parts AI Inventory
+
+A native Android app starter built in **Kotlin + Jetpack Compose** for a car parts inventory and catalog workflow.
+
+## What is included
+
+- More premium refreshed UI theme and visual cards
+- Separate **Local Inventory** and **Master Catalogue** workspaces inside the app
+- Inventory dashboard
+- Natural language part search
+- Voice search launcher
+- QR + barcode scan flow
+- **Live CameraX continuous scanner**
+- Local product lookup after scan
+- Optional remote product lookup after scan
+- Scan history
+- Inventory actions after scan
+  - add stock
+  - sell one unit
+  - create invoice line
+  - import remote product as new part
+- Supplier comparison for scanned part
+- Duplicate warning for scanned part
+- Linked service jobs for scanned part
+- Manual + OCR invoice ingestion
+- WhatsApp text invoice import
+- Offline parser for invoice fields
+- Offline local assistant logic
+- Optional cloud AI fallback (Gemini or OpenRouter)
+- VIN decoder helper and garage memory
+- Service job hub
+- Quote generator
+- Supplier price comparison dashboard
+- Duplicate part detection
+- Counterfeit / suspicious price warnings
+- Warranty fields on parts
+- Massive Indian catalog import-ready architecture
+- Room-based offline catalog database
+- CSV + JSON catalog importer
+- Sample Indian seed catalog generator
+- Catalog sync-ready endpoint settings
+- Phase C catalog search UI
+- Room FTS full-text catalog search
+- Vehicle-fitment filters (make/model/fuel/category)
+- Paging-ready large catalog browsing
+- Image-ready catalog cards with Coil support
+- Exploded diagram placeholder module
+- Catalog ingestion ideas screen
+
+## Separate Inventory and Catalogue
+
+The app now clearly separates two workflows:
+
+### 1) Local Inventory
+For day-to-day workshop operations:
+- stock
+- barcode scan actions
+- invoices
+- quick product actions
+- service workflow
+
+### 2) Master Catalogue
+For large imported or synced spare-parts catalogs:
+- fitment search
+- make/model/fuel/category filtering
+- FTS full-text lookup
+- large CSV/JSON imports
+- sync-ready catalog architecture
+
+The **Scanner** screen now supports both **Inventory mode** and **Catalogue mode**.
+
+## Massive catalog architecture
+
+The project includes a **Room-based offline catalog module** for a large Indian passenger-car spares database.
+
+### Built tables
+- brands
+- vehicles
+- parts
+- parts FTS index
+- fitments
+- sync/import events
+
+### What you can do now
+- seed a sample Indian catalog
+- import CSV catalog files
+- import JSON catalog files
+- keep a local offline catalog database
+- search catalog data with FTS
+- filter catalog by make/model/fuel/category
+- browse paged results for large datasets
+- prepare for online supplier sync later
+
+### Included templates
+Inside `app/src/main/assets/catalog_templates/`:
+- `indian_spares_catalog_template.csv`
+- `indian_vehicle_catalog_template.csv`
+- `seed_catalog_manifest.json`
+
+See also:
+- `CATALOG_IMPORT_GUIDE.md`
+- `FINAL_STABILIZATION_REPORT.md`
+- `RELEASE_HARDENING_REPORT.md`
+
+## Project structure
+
+- `app/src/main/java/com/arena/carpartsai/MainActivity.kt`
+- `app/src/main/java/com/arena/carpartsai/MainViewModel.kt`
+- `app/src/main/java/com/arena/carpartsai/data/*`
+- `app/src/main/java/com/arena/carpartsai/ai/*`
+- `app/src/main/java/com/arena/carpartsai/catalog/*`
+- `app/src/main/java/com/arena/carpartsai/ui/*`
+- `app/src/main/java/com/arena/carpartsai/ui/theme/*`
+
+## Live scan flow
+
+Current flow:
+1. Open **Scanner** tab.
+2. Use **Live smart scanner** for continuous CameraX scanning.
+3. Keep the code inside the center guide area.
+4. Choose workflow:
+   - **Inventory mode**
+   - **Catalogue mode**
+5. The app decodes QR or barcode using ML Kit.
+6. You can:
+   - update local stock
+   - create invoice lines
+   - send scanned code into the master catalogue search
+   - perform remote lookup
+
+You can still also:
+- capture a single image
+- pick a product-code image
+- scan invoice images with OCR
+
+## Catalog search flow
+
+Current flow:
+1. Open **Catalog** tab.
+2. Seed a sample Indian catalog or import CSV/JSON.
+3. Search using part name, part number, alternate code, or fitment text.
+4. Narrow results using:
+   - make
+   - model
+   - fuel type
+   - category
+5. Browse paged results optimized for larger catalogs.
+
+## Remote lookup endpoint format
+
+Configure this in **Settings**:
+- Product lookup endpoint URL
+- Product lookup API key (optional)
+
+Expected remote behavior:
+- GET `your-endpoint?code=SCANNED_VALUE`
+- Return JSON fields such as:
+  - `name`
+  - `brand`
+  - `partNumber`
+  - `price`
+  - `stock`
+  - `supplier`
+  - `description`
+  - `url`
+  - `imageUrl` (optional for richer cards)
+
+The parser also accepts similar aliases like `sku`, `productName`, `vendor`, or `productUrl`.
+
+## Catalog sync settings
+
+In **Settings**, you can also store:
+- Catalog sync endpoint URL
+- Catalog sync API key
+
+This stage includes:
+- offline import
+- FTS search
+- paging
+- basic endpoint sync capability
+
+## How OCR works
+
+This starter uses **ML Kit Text Recognition**.
+
+Current flow:
+1. Open **Scanner** tab.
+2. Tap **Pick invoice image**.
+3. Choose an image from gallery.
+4. OCR text is extracted offline.
+5. The rule-based parser tries to detect:
+   - supplier
+   - invoice number
+   - date
+   - total
+   - line items
+6. Save invoice to update inventory stock.
+
+## How cloud fallback works
+
+Go to **Settings** and add:
+- provider: Gemini or OpenRouter
+- API key
+- model name
+
+Then open **Assistant** tab and tap **Use cloud fallback**.
+
+## Important notes
+
+This project is designed to be a practical starter and demo app.
+
+### Already implemented locally
+- Offline search
+- Offline recommendations
+- Offline VIN helper
+- Offline duplicate detection
+- Offline quote generation
+- Offline stock insights
+- Offline invoice parsing
+- Offline QR/barcode-to-product matching
+- Live CameraX scanning
+- Offline Room catalog import architecture
+- Room FTS catalog search with fitment filters
+
+### Optional upgrades you can add next in Android Studio
+- true motion animations and shared transitions
+- PDF ingestion pipeline
+- On-device LLM model bundle (Gemma / MediaPipe)
+- Supplier sync API hardening
+- Authentication / multi-user support
+- WorkManager-based scheduled catalog sync
+- Delta sync and conflict resolution for suppliers
+- image/diagram galleries for catalog records
+- offline cached product thumbnails and OEM diagram viewer
+
+## Open in Android Studio
+
+1. Open the `CarPartsAIInventory` folder.
+2. Let Android Studio sync Gradle.
+3. Build and run on a device or emulator.
+
+## ZIP package
+
+A zip file is generated in the workspace when requested.
+EOF
+
+cat > 'RELEASE_HARDENING_REPORT.md' <<'EOF'
+# Release Hardening Report
+
+## Hardening changes added
+
+### Android app config
+- Added dedicated `debug` and `release` build types
+- Added project-level `proguard-rules.pro`
+- Enabled `buildConfig` generation
+- Added lint checks for release builds
+- Added `.gitignore` cleanup support
+
+### Manifest and platform hardening
+- Added `CarPartsAiApp` application class
+- Added `network_security_config.xml`
+- Disabled cleartext traffic with `android:usesCleartextTraffic="false"`
+- Wired backup and data extraction rules into manifest
+
+### Runtime hardening
+- Added `StrictMode` in debug builds through `CarPartsAiApp`
+- Centralized tab state in `MainViewModel` for cleaner navigation behavior
+- Improved scan-to-catalog flow for fewer navigation inconsistencies
+
+### Network hardening
+- Added default connect/read timeouts for cloud/product lookup calls
+- Added cache disabling and redirect following on HTTP requests
+- Added safer response reading with null-safe streams
+- Added connection disconnect cleanup in finally blocks
+- Added default `Accept: application/json` behavior
+
+### UI/workflow hardening
+- Preserved separation between Inventory and Catalogue workflows
+- Kept live scanner and catalog search paths stable during navigation
+- Improved release-facing theme polish and visual consistency
+
+## Still recommended before a public release
+
+1. Open in Android Studio and perform full Gradle sync
+2. Run on at least one real Android phone
+3. Test CameraX scanner lifecycle on device rotation / background-foreground
+4. Test release build variant explicitly
+5. Validate CSV/JSON import with real large files
+6. Validate remote endpoints with real supplier data
+7. Review privacy policy / Play Store compliance if publishing
+
+## Honest readiness status after hardening
+
+- **Good advanced development build:** Yes
+- **Safer than earlier versions:** Yes
+- **Fully production-certified:** No
+- **Needs real build + device QA before publish:** Yes
+EOF
+
+mkdir -p 'app'
+cat > 'app/build.gradle.kts' <<'EOF'
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
+    id("com.google.devtools.ksp")
+}
+
+android {
+    namespace = "com.arena.carpartsai"
+    compileSdk = 35
+
+    defaultConfig {
+        applicationId = "com.arena.carpartsai"
+        minSdk = 26
+        targetSdk = 35
+        versionCode = 5
+        versionName = "1.5.0"
+    }
+
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
+
+    buildTypes {
+        debug {
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-debug"
+            isDebuggable = true
+        }
+        release {
+            isDebuggable = false
+            isMinifyEnabled = false
+            isShrinkResources = false
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
+        }
+    }
+
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    lint {
+        checkReleaseBuilds = true
+        abortOnError = false
+    }
+
+    packaging {
+        resources {
+            excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        }
+    }
+}
+
+dependencies {
+    implementation(platform("androidx.compose:compose-bom:2024.10.01"))
+    implementation("androidx.core:core-ktx:1.13.1")
+    implementation("androidx.activity:activity-compose:1.9.3")
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.compose.ui:ui-tooling-preview")
+    implementation("androidx.compose.foundation:foundation")
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.material:material-icons-extended")
+
+    implementation("androidx.room:room-runtime:2.6.1")
+    implementation("androidx.room:room-ktx:2.6.1")
+    implementation("androidx.room:room-paging:2.6.1")
+    ksp("androidx.room:room-compiler:2.6.1")
+
+    implementation("androidx.paging:paging-runtime-ktx:3.3.2")
+    implementation("androidx.paging:paging-compose:3.3.2")
+
+    implementation("androidx.camera:camera-core:1.4.1")
+    implementation("androidx.camera:camera-camera2:1.4.1")
+    implementation("androidx.camera:camera-lifecycle:1.4.1")
+    implementation("androidx.camera:camera-view:1.4.1")
+
+    implementation("io.coil-kt:coil-compose:2.7.0")
+
+    implementation("com.google.mlkit:text-recognition:16.0.1")
+    implementation("com.google.mlkit:barcode-scanning:17.3.0")
+
+    debugImplementation("androidx.compose.ui:ui-tooling")
+}
+EOF
+
+mkdir -p 'app'
+cat > 'app/proguard-rules.pro' <<'EOF'
+# Project-specific release hardening rules
+
+# Keep Room entities/daos generated access paths
+-keep class androidx.room.** { *; }
+-keep class com.arena.carpartsai.catalog.** { *; }
+
+# Keep CameraX and ML Kit models referenced reflectively
+-keep class androidx.camera.** { *; }
+-keep class com.google.mlkit.** { *; }
+-dontwarn com.google.mlkit.**
+-dontwarn androidx.camera.**
+
+# Keep Coil model loading
+-keep class coil.** { *; }
+-dontwarn coil.**
+
+# Keep kotlinx coroutine debug metadata safe in release
+-dontwarn kotlinx.coroutines.**
+EOF
+
+mkdir -p 'app/src/main'
+cat > 'app/src/main/AndroidManifest.xml' <<'EOF'
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.CAMERA" />
+
+    <application
+        android:name=".CarPartsAiApp"
+        android:allowBackup="true"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
+        android:label="@string/app_name"
+        android:networkSecurityConfig="@xml/network_security_config"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.CarPartsAIInventory"
+        android:usesCleartextTraffic="false">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+
+</manifest>
+EOF
+
+mkdir -p 'app/src/main/assets/catalog_templates'
+cat > 'app/src/main/assets/catalog_templates/indian_spares_catalog_template.csv' <<'EOF'
+brand,model,variant,yearStart,yearEnd,fuelType,engineCode,bodyType,transmission,partNumber,partName,category,oemOrAftermarket,supplier,mrp,stock,warrantyMonths,fitmentNotes,alternatePartNumbers,hsnCode,gstRate,imageUrl,syncSource
+MARUTI,Swift,ZXI,2018,2026,Petrol,K12M,Hatchback,Manual,MRT-SWIFT-ZXI-001,Front Brake Pad Set - Swift,Brakes,OEM,Maruti Genuine Parts,1499,12,6,Swift ZXI petrol India fitment,MRT-SWIFT-ZXI-001A|MRT-SWIFT-ZXI-001B,87083000,18,,CSV Template
+HYUNDAI,Creta,SX,2020,2026,Diesel,U2CRDI,SUV,Automatic,HYU-CRETA-SX-002,Oil Filter - Creta,Filters,Aftermarket,India Aftermarket Network,349,24,3,Creta SX diesel India fitment,HYU-CRETA-SX-002A,84212300,18,,CSV Template
+TATA,Nexon,Fearless,2022,2026,Petrol,REVOTRON,SUV,Manual,TAT-NEXON-FEA-003,Front Shock Absorber - Nexon,Suspension,OEM,Tata Genuine Parts,2199,7,6,Nexon petrol fitment,TAT-NEXON-FEA-003A|TAT-NEXON-FEA-003B,87088000,18,,CSV Template
+EOF
+
+mkdir -p 'app/src/main/assets/catalog_templates'
+cat > 'app/src/main/assets/catalog_templates/indian_vehicle_catalog_template.csv' <<'EOF'
+brand,model,variant,yearStart,yearEnd,fuelType,engineCode,bodyType,transmission
+MARUTI,Swift,ZXI,2018,2026,Petrol,K12M,Hatchback,Manual
+HYUNDAI,Creta,SX,2020,2026,Diesel,U2CRDI,SUV,Automatic
+TATA,Nexon,Fearless,2022,2026,Petrol,REVOTRON,SUV,Manual
+MAHINDRA,XUV700,AX7,2021,2026,Diesel,MHAWK,SUV,Automatic
+TOYOTA,Innova Crysta,GX,2019,2026,Diesel,2GD,MPV,Manual
+EOF
+
+mkdir -p 'app/src/main/assets/catalog_templates'
+cat > 'app/src/main/assets/catalog_templates/seed_catalog_manifest.json' <<'EOF'
+{
+  "name": "Indian Spares Catalog Seed Manifest",
+  "description": "Template manifest for bulk Indian spare-parts catalog import into the Room-based offline catalog architecture.",
+  "supportedFormats": ["csv", "json"],
+  "recommendedFields": [
+    "brand",
+    "model",
+    "variant",
+    "yearStart",
+    "yearEnd",
+    "fuelType",
+    "engineCode",
+    "bodyType",
+    "transmission",
+    "partNumber",
+    "partName",
+    "category",
+    "oemOrAftermarket",
+    "supplier",
+    "mrp",
+    "stock",
+    "warrantyMonths",
+    "fitmentNotes",
+    "alternatePartNumbers",
+    "hsnCode",
+    "gstRate",
+    "imageUrl",
+    "syncSource"
+  ],
+  "notes": [
+    "Use one row per part-vehicle fitment when importing via CSV.",
+    "For JSON imports, keys like name/productName/title and partNumber/sku/code are accepted.",
+    "catalogSyncUrl in app settings can later be used for full remote sync."
+  ]
+}
+EOF
+
+mkdir -p 'app/src/main/java/com/arena/carpartsai'
+cat > 'app/src/main/java/com/arena/carpartsai/CarPartsAiApp.kt' <<'EOF'
+package com.arena.carpartsai
+
+import android.app.Application
+import android.os.StrictMode
+
+class CarPartsAiApp : Application() {
+    override fun onCreate() {
+        super.onCreate()
+        if (BuildConfig.DEBUG) {
+            StrictMode.setThreadPolicy(
+                StrictMode.ThreadPolicy.Builder()
+                    .detectDiskReads()
+                    .detectDiskWrites()
+                    .detectNetwork()
+                    .penaltyLog()
+                    .build()
+            )
+            StrictMode.setVmPolicy(
+                StrictMode.VmPolicy.Builder()
+                    .detectLeakedClosableObjects()
+                    .detectActivityLeaks()
+                    .penaltyLog()
+                    .build()
+            )
+        }
+    }
+}
+EOF
+
+mkdir -p 'app/src/main/java/com/arena/carpartsai'
+cat > 'app/src/main/java/com/arena/carpartsai/MainActivity.kt' <<'EOF'
+package com.arena.carpartsai
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.material3.Surface
+import com.arena.carpartsai.ui.CarPartsInventoryApp
+import com.arena.carpartsai.ui.theme.ArenaTheme
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent {
+            ArenaTheme {
+                Surface {
+                    CarPartsInventoryApp()
+                }
+            }
+        }
+    }
+}
+EOF
+
+mkdir -p 'app/src/main/java/com/arena/carpartsai'
+cat > 'app/src/main/java/com/arena/carpartsai/MainViewModel.kt' <<'EOF'
+package com.arena.carpartsai
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.arena.carpartsai.ai.AiToolkit
+import com.arena.carpartsai.ai.CloudAiGateway
+import com.arena.carpartsai.ai.ProductLookupGateway
+import com.arena.carpartsai.data.AppSettings
+import com.arena.carpartsai.data.CloudProvider
+import com.arena.carpartsai.data.Invoice
+import com.arena.carpartsai.data.InvoiceLine
+import com.arena.carpartsai.data.JobStatus
+import com.arena.carpartsai.data.ParsedInvoiceDraft
+import com.arena.carpartsai.data.Part
+import com.arena.carpartsai.data.ProductLookupResult
+import com.arena.carpartsai.data.SampleData
+import com.arena.carpartsai.data.ScanHistoryItem
+import com.arena.carpartsai.data.ServiceJob
+import com.arena.carpartsai.data.VehicleProfile
+import kotlinx.coroutines.launch
+import kotlin.random.Random
+
+class MainViewModel : ViewModel() {
+    val parts = mutableStateListOf<Part>().apply { addAll(SampleData.parts) }
+    val invoices = mutableStateListOf<Invoice>()
+    val vehicles = mutableStateListOf<VehicleProfile>().apply { addAll(SampleData.vehicles) }
+    val jobs = mutableStateListOf<ServiceJob>().apply { addAll(SampleData.jobs) }
+    val diagrams = mutableStateListOf<com.arena.carpartsai.data.Diagram>().apply { addAll(SampleData.diagrams) }
+    val ideas = SampleData.ideas
+    val offers = SampleData.offers
+    val scanHistory = mutableStateListOf<ScanHistoryItem>()
+
+    var selectedTab by mutableIntStateOf(0)
+
+    var query by mutableStateOf("")
+    var scannedText by mutableStateOf("")
+    var invoiceDraft by mutableStateOf(ParsedInvoiceDraft())
+    var assistantPrompt by mutableStateOf("")
+    var assistantReply by mutableStateOf("Ask the offline assistant anything about stock, parts, jobs, VIN, or scans.")
+    var cloudReply by mutableStateOf("Cloud fallback reply will appear here when enabled.")
+    var cloudBusy by mutableStateOf(false)
+    var settings by mutableStateOf(AppSettings())
+
+    var scanResult by mutableStateOf<ProductLookupResult?>(null)
+    var catalogSearchSeed by mutableStateOf("")
+    var remoteLookupBusy by mutableStateOf(false)
+    var remoteLookupMessage by mutableStateOf("Remote lookup is ready when a product lookup URL is configured.")
+
+    fun searchResults(): List<Part> = AiToolkit.searchParts(parts, query)
+
+    fun lowStockParts(): List<Part> = parts.filter { it.stock <= it.reorderLevel }
+
+    fun addPart(
+        name: String,
+        partNumber: String,
+        brand: String,
+        category: String,
+        stock: String,
+        reorderLevel: String,
+        supplier: String,
+        unitPrice: String,
+        vehicleTags: String,
+        barcode: String,
+        description: String,
+        warrantyMonths: String
+    ) {
+        if (name.isBlank() || partNumber.isBlank()) return
+        parts.add(
+            0,
+            Part(
+                id = "P${Random.nextInt(1000, 9999)}",
+                name = name,
+                partNumber = partNumber,
+                brand = brand.ifBlank { "Generic" },
+                category = category.ifBlank { "Misc" },
+                stock = stock.toIntOrNull() ?: 0,
+                reorderLevel = reorderLevel.toIntOrNull() ?: 1,
+                supplier = supplier.ifBlank { "Unknown Supplier" },
+                unitPrice = unitPrice.toDoubleOrNull() ?: 0.0,
+                monthlyDemand = 1,
+                vehicleTags = vehicleTags.split(",").map { it.trim() }.filter { it.isNotBlank() },
+                barcode = barcode,
+                description = description,
+                warrantyMonths = warrantyMonths.toIntOrNull() ?: 0
+            )
+        )
+    }
+
+    fun onOcrTextReceived(text: String) {
+        scannedText = text
+        invoiceDraft = AiToolkit.parseInvoiceText(text, parts)
+    }
+
+    fun saveParsedInvoice(source: String = "OCR / manual") {
+        if (invoiceDraft.rawText.isBlank()) return
+        val lines = invoiceDraft.lines
+        invoices.add(
+            0,
+            Invoice(
+                id = "INV${Random.nextInt(1000, 9999)}",
+                supplier = invoiceDraft.supplier.ifBlank { "Unknown Supplier" },
+                invoiceNumber = invoiceDraft.invoiceNumber.ifBlank { "DRAFT-${Random.nextInt(100, 999)}" },
+                date = invoiceDraft.date.ifBlank { "Today" },
+                total = if (invoiceDraft.total > 0) invoiceDraft.total else lines.sumOf { it.unitPrice * it.quantity },
+                source = source,
+                lines = lines
+            )
+        )
+        lines.forEach { line ->
+            val index = parts.indexOfFirst { it.id == line.matchedPartId }
+            if (index >= 0) {
+                val part = parts[index]
+                parts[index] = part.copy(stock = part.stock + line.quantity)
+            }
+        }
+    }
+
+    fun onCodeDetected(code: String, format: String) {
+        val result = AiToolkit.createScanResult(parts, code, format)
+        catalogSearchSeed = code
+        scanResult = result
+        remoteLookupMessage = result.sourceNote
+        scanHistory.add(
+            0,
+            ScanHistoryItem(
+                id = "SCAN${Random.nextInt(1000, 9999)}",
+                code = code,
+                format = format,
+                title = result.localPart?.name ?: result.remoteName.ifBlank { code },
+                timestamp = java.text.SimpleDateFormat("dd/MM HH:mm", java.util.Locale.getDefault()).format(java.util.Date()),
+                note = result.sourceNote
+            )
+        )
+    }
+
+
+    fun sendCurrentScanToCatalog() {
+        val code = scanResult?.code ?: return
+        catalogSearchSeed = code
+        selectedTab = 6
+    }
+
+    fun openCatalogWorkspace(prefill: String = "") {
+        if (prefill.isNotBlank()) {
+            catalogSearchSeed = prefill
+        }
+        selectedTab = 6
+    }
+
+    fun lookupScannedCodeOnline() {
+        val current = scanResult ?: run {
+            remoteLookupMessage = "Scan a product code first."
+            return
+        }
+        remoteLookupBusy = true
+        remoteLookupMessage = "Looking up remote product details..."
+        viewModelScope.launch {
+            try {
+                val remote = ProductLookupGateway.lookup(settings, current.code, current.format)
+                scanResult = current.copy(
+                    remoteName = remote.remoteName.ifBlank { current.remoteName },
+                    remoteBrand = remote.remoteBrand.ifBlank { current.remoteBrand },
+                    remotePartNumber = remote.remotePartNumber.ifBlank { current.remotePartNumber },
+                    remotePrice = remote.remotePrice ?: current.remotePrice,
+                    remoteStock = remote.remoteStock ?: current.remoteStock,
+                    remoteSupplier = remote.remoteSupplier.ifBlank { current.remoteSupplier },
+                    remoteDescription = remote.remoteDescription.ifBlank { current.remoteDescription },
+                    remoteUrl = remote.remoteUrl.ifBlank { current.remoteUrl },
+                    parsedFields = current.parsedFields + remote.parsedFields,
+                    sourceNote = listOf(current.sourceNote, remote.sourceNote).filter { it.isNotBlank() }.joinToString(" • ")
+                )
+                remoteLookupMessage = scanResult?.sourceNote ?: "Remote lookup finished."
+            } catch (exception: Exception) {
+                remoteLookupMessage = exception.message ?: "Remote lookup failed"
+            }
+            remoteLookupBusy = false
+        }
+    }
+
+    fun addOneUnitFromScan() {
+        val current = scanResult?.localPart ?: return
+        val index = parts.indexOfFirst { it.id == current.id }
+        if (index >= 0) {
+            val item = parts[index]
+            parts[index] = item.copy(stock = item.stock + 1)
+            refreshScanLocalPart(item.id)
+        }
+    }
+
+    fun sellOneUnitFromScan() {
+        val current = scanResult?.localPart ?: return
+        val index = parts.indexOfFirst { it.id == current.id }
+        if (index >= 0) {
+            val item = parts[index]
+            val next = (item.stock - 1).coerceAtLeast(0)
+            parts[index] = item.copy(stock = next)
+            refreshScanLocalPart(item.id)
+        }
+    }
+
+    fun createInvoiceLineFromScan() {
+        val current = scanResult?.localPart ?: return
+        invoices.add(
+            0,
+            Invoice(
+                id = "INV${Random.nextInt(1000, 9999)}",
+                supplier = current.supplier,
+                invoiceNumber = "SCAN-${Random.nextInt(100, 999)}",
+                date = "Today",
+                total = current.unitPrice,
+                source = "Scanned product quick entry",
+                lines = listOf(
+                    InvoiceLine(
+                        rawText = current.name,
+                        detectedCode = current.partNumber,
+                        description = current.name,
+                        quantity = 1,
+                        unitPrice = current.unitPrice,
+                        matchedPartId = current.id
+                    )
+                )
+            )
+        )
+    }
+
+    fun importRemoteScanAsPart() {
+        val current = scanResult ?: return
+        if (current.localPart != null) return
+        val name = current.remoteName.ifBlank { current.parsedFields["name"].orEmpty() }
+        val partNumber = current.remotePartNumber.ifBlank { current.code }
+        if (name.isBlank()) return
+        parts.add(
+            0,
+            Part(
+                id = "P${Random.nextInt(1000, 9999)}",
+                name = name,
+                partNumber = partNumber,
+                brand = current.remoteBrand.ifBlank { current.parsedFields["brand"].orEmpty().ifBlank { "Imported" } },
+                category = "Scanned",
+                stock = current.remoteStock ?: 0,
+                reorderLevel = 1,
+                supplier = current.remoteSupplier.ifBlank { "Remote Lookup" },
+                unitPrice = current.remotePrice ?: 0.0,
+                monthlyDemand = 1,
+                vehicleTags = emptyList(),
+                barcode = current.code,
+                description = current.remoteDescription.ifBlank { current.parsedFields["description"].orEmpty() },
+                warrantyMonths = 0
+            )
+        )
+        onCodeDetected(current.code, current.format)
+    }
+
+    private fun refreshScanLocalPart(partId: String) {
+        val current = scanResult ?: return
+        val updated = parts.firstOrNull { it.id == partId } ?: return
+        scanResult = current.copy(localPart = updated)
+    }
+
+    fun relatedPartsForScan(): List<Part> {
+        val part = scanResult?.localPart ?: return emptyList()
+        return AiToolkit.suggestRelatedParts(part, parts)
+    }
+
+    fun duplicateWarningsForScan(): List<Pair<Part, Part>> {
+        val part = scanResult?.localPart ?: return emptyList()
+        return AiToolkit.detectDuplicates(parts).filter { it.first.id == part.id || it.second.id == part.id }
+    }
+
+    fun supplierCardsForScan(): List<com.arena.carpartsai.data.InsightCard> {
+        val code = scanResult?.localPart?.partNumber ?: scanResult?.remotePartNumber ?: return emptyList()
+        return AiToolkit.compareSupplierOffers(offers).filter { it.title.contains(code) }
+    }
+
+    fun linkedJobsForScan(): List<ServiceJob> {
+        val part = scanResult?.localPart ?: return emptyList()
+        return jobs.filter { job ->
+            job.suggestedPartNumbers.any { AiToolkit.normalize(it) == AiToolkit.normalize(part.partNumber) } ||
+                AiToolkit.recommendPartsForJob(job, parts, vehicles.firstOrNull { it.id == job.vehicleId }).any { it.id == part.id }
+        }
+    }
+
+    fun askOfflineAssistant(prompt: String) {
+        assistantPrompt = prompt
+        assistantReply = AiToolkit.answerOfflinePrompt(prompt, parts, vehicles, jobs)
+    }
+
+    fun askCloudAssistant() {
+        if (!settings.useCloudFallback) {
+            cloudReply = "Cloud fallback is disabled in Settings."
+            return
+        }
+        val prompt = assistantPrompt.ifBlank { "Summarize low stock, jobs, duplicate parts, and scan-readiness in this inventory app." }
+        cloudBusy = true
+        cloudReply = "Sending request..."
+        viewModelScope.launch {
+            try {
+                cloudReply = CloudAiGateway.ask(settings, prompt)
+            } catch (exception: Exception) {
+                cloudReply = exception.message ?: "Cloud request failed"
+            }
+            cloudBusy = false
+        }
+    }
+
+    fun addVehicle(vin: String, registration: String, nickname: String) {
+        if (vin.isBlank()) return
+        val decoded = AiToolkit.decodeVin(vin)
+        vehicles.add(
+            0,
+            VehicleProfile(
+                id = "V${Random.nextInt(1000, 9999)}",
+                nickname = nickname.ifBlank { "Garage Vehicle" },
+                vin = vin,
+                registration = registration,
+                make = decoded.substringBefore('•').trim(),
+                model = decoded.substringAfter('•', "Unknown model").substringBefore('•').trim(),
+                year = decoded.takeLastWhile { it.isDigit() }.ifBlank { "Unknown" },
+                engine = "To be confirmed",
+                notes = decoded
+            )
+        )
+    }
+
+    fun addJob(title: String, vehicleId: String, complaint: String, mechanic: String) {
+        if (title.isBlank() || complaint.isBlank()) return
+        val job = ServiceJob(
+            id = "J${Random.nextInt(1000, 9999)}",
+            title = title,
+            vehicleId = vehicleId,
+            complaint = complaint,
+            mechanic = mechanic.ifBlank { "Unassigned" },
+            status = JobStatus.Draft
+        )
+        jobs.add(0, job)
+    }
+
+    fun markJobDone(jobId: String) {
+        val index = jobs.indexOfFirst { it.id == jobId }
+        if (index >= 0) jobs[index] = jobs[index].copy(status = JobStatus.Done)
+    }
+
+    fun updateSettings(
+        useOfflineAi: Boolean = settings.useOfflineAi,
+        useCloudFallback: Boolean = settings.useCloudFallback,
+        cloudProvider: CloudProvider = settings.cloudProvider,
+        apiKey: String = settings.apiKey,
+        cloudModel: String = settings.cloudModel,
+        productLookupUrl: String = settings.productLookupUrl,
+        productLookupApiKey: String = settings.productLookupApiKey,
+        catalogSyncUrl: String = settings.catalogSyncUrl,
+        catalogSyncApiKey: String = settings.catalogSyncApiKey
+    ) {
+        settings = settings.copy(
+            useOfflineAi = useOfflineAi,
+            useCloudFallback = useCloudFallback,
+            cloudProvider = cloudProvider,
+            apiKey = apiKey,
+            cloudModel = cloudModel,
+            productLookupUrl = productLookupUrl,
+            productLookupApiKey = productLookupApiKey,
+            catalogSyncUrl = catalogSyncUrl,
+            catalogSyncApiKey = catalogSyncApiKey
+        )
+    }
+}
+EOF
+
+mkdir -p 'app/src/main/java/com/arena/carpartsai/ai'
+cat > 'app/src/main/java/com/arena/carpartsai/ai/AiToolkit.kt' <<'EOF'
+package com.arena.carpartsai.ai
+
+import com.arena.carpartsai.data.AppSettings
+import com.arena.carpartsai.data.CloudProvider
+import com.arena.carpartsai.data.InsightCard
+import com.arena.carpartsai.data.InvoiceLine
+import com.arena.carpartsai.data.ParsedInvoiceDraft
+import com.arena.carpartsai.data.Part
+import com.arena.carpartsai.data.ProductLookupResult
+import com.arena.carpartsai.data.ServiceJob
+import com.arena.carpartsai.data.SupplierOffer
+import com.arena.carpartsai.data.VehicleProfile
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.util.Locale
+import javax.net.ssl.HttpsURLConnection
+import kotlin.math.max
+
+object AiToolkit {
+    fun normalize(text: String): String =
+        text.lowercase(Locale.getDefault()).replace("[^a-z0-9]".toRegex(), "")
+
+    fun searchParts(parts: List<Part>, query: String): List<Part> {
+        if (query.isBlank()) return parts.sortedBy { it.name }
+        val tokens = query.lowercase(Locale.getDefault()).split(" ").filter { it.isNotBlank() }
+        return parts.map { part ->
+            val haystack = buildString {
+                append(part.name.lowercase(Locale.getDefault()))
+                append(' ')
+                append(part.partNumber.lowercase(Locale.getDefault()))
+                append(' ')
+                append(part.brand.lowercase(Locale.getDefault()))
+                append(' ')
+                append(part.category.lowercase(Locale.getDefault()))
+                append(' ')
+                append(part.vehicleTags.joinToString(" ").lowercase(Locale.getDefault()))
+                append(' ')
+                append(part.description.lowercase(Locale.getDefault()))
+                append(' ')
+                append(part.barcode)
+                append(' ')
+                append(part.alternativeCodes.joinToString(" ").lowercase(Locale.getDefault()))
+            }
+            val score = tokens.sumOf { token ->
+                when {
+                    haystack.contains(token) && part.partNumber.lowercase(Locale.getDefault()).contains(token) -> 5
+                    haystack.contains(token) && part.name.lowercase(Locale.getDefault()).contains(token) -> 4
+                    haystack.contains(token) -> 2
+                    normalize(haystack).contains(normalize(token)) -> 1
+                    else -> 0
+                }
+            }
+            part to score
+        }.filter { it.second > 0 }.sortedByDescending { it.second }.map { it.first }
+    }
+
+    fun findLocalPartByCode(parts: List<Part>, code: String): Part? {
+        val target = normalize(code)
+        return parts.firstOrNull { part ->
+            normalize(part.barcode) == target ||
+                normalize(part.partNumber) == target ||
+                part.alternativeCodes.any { normalize(it) == target }
+        }
+    }
+
+    fun createScanResult(parts: List<Part>, rawValue: String, format: String): ProductLookupResult {
+        val localPart = findLocalPartByCode(parts, rawValue)
+        val payload = parseQrPayload(rawValue)
+        val parsedFields = payload.second
+        return ProductLookupResult(
+            code = rawValue,
+            format = format,
+            rawValue = rawValue,
+            payloadType = payload.first,
+            sourceNote = buildString {
+                append(if (localPart != null) "Matched local inventory" else "No local match yet")
+                if (payload.first == "url") append(" • QR contains a URL")
+                if (payload.first == "json") append(" • QR contains structured JSON data")
+            },
+            localPart = localPart,
+            remoteName = parsedFields["name"].orEmpty(),
+            remoteBrand = parsedFields["brand"].orEmpty(),
+            remotePartNumber = parsedFields["partNumber"].orEmpty().ifBlank { parsedFields["sku"].orEmpty() },
+            remotePrice = parsedFields["price"]?.toDoubleOrNull(),
+            remoteStock = parsedFields["stock"]?.toIntOrNull(),
+            remoteSupplier = parsedFields["supplier"].orEmpty(),
+            remoteDescription = parsedFields["description"].orEmpty(),
+            remoteUrl = parsedFields["url"].orEmpty(),
+            parsedFields = parsedFields
+        )
+    }
+
+    private fun parseQrPayload(rawValue: String): Pair<String, Map<String, String>> {
+        val trimmed = rawValue.trim()
+        if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+            return "url" to mapOf("url" to trimmed)
+        }
+        if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+            return try {
+                val json = JSONObject(trimmed)
+                val fields = mutableMapOf<String, String>()
+                val iterator = json.keys()
+                while (iterator.hasNext()) {
+                    val key = iterator.next()
+                    fields[key] = json.optString(key)
+                }
+                "json" to fields
+            } catch (_: Exception) {
+                "text" to emptyMap()
+            }
+        }
+        return "text" to emptyMap()
+    }
+
+    fun detectDuplicates(parts: List<Part>): List<Pair<Part, Part>> {
+        val pairs = mutableListOf<Pair<Part, Part>>()
+        for (i in parts.indices) {
+            for (j in i + 1 until parts.size) {
+                val left = parts[i]
+                val right = parts[j]
+                val normalizedMatch = normalize(left.partNumber) == normalize(right.partNumber)
+                val nameMatch = normalize(left.name) == normalize(right.name)
+                val sameBrand = normalize(left.brand) == normalize(right.brand)
+                if ((normalizedMatch || nameMatch) && sameBrand) {
+                    pairs += left to right
+                }
+            }
+        }
+        return pairs
+    }
+
+    fun stockInsights(parts: List<Part>): List<InsightCard> {
+        val lowStock = parts.filter { it.stock <= it.reorderLevel }
+        val deadStock = parts.filter { it.stock > max(it.reorderLevel * 3, 10) && it.monthlyDemand <= 4 }
+        val fastMoving = parts.sortedByDescending { it.monthlyDemand }.take(3)
+        val ideas = mutableListOf<InsightCard>()
+        if (lowStock.isNotEmpty()) {
+            ideas += InsightCard(
+                title = "Low stock alert",
+                detail = lowStock.joinToString { "${it.name} (${it.stock})" },
+                severity = "High"
+            )
+        }
+        if (deadStock.isNotEmpty()) {
+            ideas += InsightCard(
+                title = "Dead stock watch",
+                detail = deadStock.joinToString { "${it.name} has ${it.stock} units with demand ${it.monthlyDemand}/month" },
+                severity = "Medium"
+            )
+        }
+        if (fastMoving.isNotEmpty()) {
+            ideas += InsightCard(
+                title = "Fast movers",
+                detail = fastMoving.joinToString { "${it.name}: ${it.monthlyDemand}/month" },
+                severity = "Info"
+            )
+        }
+        return ideas
+    }
+
+    fun suggestRelatedParts(target: Part, parts: List<Part>): List<Part> {
+        return parts.filter {
+            it.id != target.id &&
+                (it.category == target.category ||
+                    it.vehicleTags.any(target.vehicleTags::contains))
+        }.take(3)
+    }
+
+    fun recommendPartsForJob(job: ServiceJob, parts: List<Part>, vehicle: VehicleProfile?): List<Part> {
+        val complaint = job.complaint.lowercase(Locale.getDefault())
+        val tags = vehicle?.let { listOf(it.make, it.model, it.year, it.engine) } ?: emptyList()
+        return parts.filter { part ->
+            part.vehicleTags.any { tag -> tags.any { target -> tag.contains(target, ignoreCase = true) || target.contains(tag, ignoreCase = true) } } ||
+                complaint.contains(part.category.lowercase(Locale.getDefault())) ||
+                complaint.contains("brake") && part.category == "Brakes" ||
+                complaint.contains("filter") && part.category == "Filters" ||
+                complaint.contains("clutch") && part.category == "Transmission"
+        }.distinctBy { it.id }.take(5)
+    }
+
+    fun quoteText(job: ServiceJob, parts: List<Part>, vehicle: VehicleProfile?): String {
+        val lines = parts.joinToString("\n") { "• ${it.name} (${it.partNumber}) - ₹${it.unitPrice}" }
+        val total = parts.sumOf { it.unitPrice }
+        val vehicleLine = vehicle?.let { "Vehicle: ${it.make} ${it.model} ${it.year}" } ?: "Vehicle: Not linked"
+        return buildString {
+            appendLine("Quotation")
+            appendLine(job.title)
+            appendLine(vehicleLine)
+            appendLine("Complaint: ${job.complaint}")
+            appendLine()
+            appendLine(lines)
+            appendLine()
+            appendLine("Estimated total: ₹${"%.2f".format(total)}")
+        }
+    }
+
+    fun parseInvoiceText(rawText: String, parts: List<Part>): ParsedInvoiceDraft {
+        val lines = rawText.lines().map { it.trim() }.filter { it.isNotBlank() }
+        val invoiceNumber = Regex("(?i)(invoice|bill)\\s*(no\\.?|#)?\\s*[:\\-]?\\s*([A-Z0-9\\-/]+)")
+            .find(rawText)?.groupValues?.getOrNull(3).orEmpty()
+        val supplier = lines.firstOrNull()?.takeIf { it.any(Char::isLetter) }.orEmpty()
+        val date = Regex("(\\b\\d{1,2}[/-]\\d{1,2}[/-]\\d{2,4}\\b)").find(rawText)?.value.orEmpty()
+        val total = Regex("(?i)(total|grand total|net amount)\\s*[:\\-]?\\s*(₹|rs\\.?|inr)?\\s*([0-9]+(?:\\.[0-9]{1,2})?)")
+            .find(rawText)?.groupValues?.lastOrNull()?.toDoubleOrNull() ?: 0.0
+
+        val parsedLines = lines.mapNotNull { line ->
+            val probableCode = Regex("[A-Z0-9\\-]{4,}").find(line)?.value.orEmpty()
+            val quantity = Regex("(?<!\\d)(\\d{1,3})(?!\\d)").findAll(line).mapNotNull { it.value.toIntOrNull() }.toList().getOrNull(0) ?: 1
+            val price = Regex("(\\d+\\.\\d{1,2}|\\d{3,6})").findAll(line).mapNotNull { it.value.toDoubleOrNull() }.toList().lastOrNull() ?: 0.0
+            val matched = findLocalPartByCode(parts, probableCode)
+            if (probableCode.length >= 4 && line.any(Char::isLetter)) {
+                InvoiceLine(
+                    rawText = line,
+                    detectedCode = probableCode,
+                    description = matched?.name ?: line,
+  
